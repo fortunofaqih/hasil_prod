@@ -15,6 +15,53 @@ $alasanList = [
 ];
 $satuanList = ['roll', 'bal', 'KG', 'lembar'];
 
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save_tindakan_gudang') {
+    if (!csrf_check()) { set_flash('Token tidak valid.', 'danger'); redirect('gudang_retur.php'); }
+    $rid = (int) post('retur_id');
+    $tindakan = trim((string) post('tindakan'));
+    $tgl = (string) post('tgl_tindakan');
+    $balik = 'gudang_retur.php?act=form_no_komplain&id=' . $rid;
+    if ($tindakan === '' || $tgl === '') {
+        set_flash('Tanggal dan Tindakan selanjutnya wajib diisi.', 'danger');
+        redirect($balik);
+    }
+    $r = $pdo->prepare("SELECT * FROM retur_header WHERE id=? AND LOWER(alasan)<>'keluhan mutu'");
+    $r->execute([$rid]); $returTindakan = $r->fetch();
+    if (!$returTindakan) { set_flash('Data retur tidak ditemukan.', 'danger'); redirect('gudang_retur.php'); }
+    tolak_jika_closed($returTindakan['status'], $balik);
+
+    try {
+        $pdo->beginTransaction();
+        $ex = $pdo->prepare('SELECT id FROM retur_tindakan_header WHERE retur_id=? ORDER BY id DESC LIMIT 1');
+        $ex->execute([$rid]);
+        $headId = (int) $ex->fetchColumn();
+        if ($headId) {
+            $pdo->prepare("UPDATE retur_tindakan_header SET tgl_tindakan=?, status='closed', modified_by=?, modified_at=? WHERE id=?")
+                ->execute([$tgl, user_id(), date('Y-m-d H:i:s'), $headId]);
+            $pdo->prepare('DELETE FROM retur_tindakan_detail WHERE retur_tindakan_header_id=?')->execute([$headId]);
+        } else {
+            $pdo->prepare("INSERT INTO retur_tindakan_header
+                (retur_id, tgl_tindakan, status, created_by, modified_by, created_at, modified_at)
+                VALUES (?,?,'closed',?,?,NOW(),NOW())")
+                ->execute([$rid, $tgl, user_id(), user_id()]);
+            $headId = (int) $pdo->lastInsertId();
+        }
+        $pdo->prepare('INSERT INTO retur_tindakan_detail
+            (retur_tindakan_header_id, tindakan, created_by, modified_by, created_at, modified_at)
+            VALUES (?,?,?,?,NOW(),NOW())')
+            ->execute([$headId, $tindakan, user_id(), user_id()]);
+        $pdo->prepare("UPDATE retur_header SET status='closed', asal_usul=COALESCE(asal_usul, alasan), modified_by=?, modified_at=? WHERE id=?")
+            ->execute([user_id(), date('Y-m-d H:i:s'), $rid]);
+        $pdo->commit();
+        set_flash('Tindakan selanjutnya tersimpan. Barang kembalian ditutup (CLOSE) oleh gudang.');
+        redirect('gudang_retur.php');
+    } catch (PDOException $ex) {
+        if ($pdo->inTransaction()) { $pdo->rollBack(); }
+        set_flash('Gagal menyimpan: ' . $ex->getMessage(), 'danger');
+        redirect($balik);
+    }
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
     if (!csrf_check()) { set_flash('Token tidak valid.', 'danger'); redirect('gudang_retur.php'); }
     $returId = (int) post('retur_id');
@@ -27,13 +74,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
     $r->execute([$returId]); $retur = $r->fetch();
     if (!$retur) { set_flash('Data retur tidak ditemukan.', 'danger'); redirect('gudang_retur.php'); }
     tolak_jika_closed($retur['status'], 'gudang_retur.php?act=form&id=' . $returId);
-    if (strtolower((string) $retur['alasan']) === 'keluhan mutu' && !empty($retur['komplain_id'])) {
-        set_flash('Retur keluhan mutu dari komplain ditutup oleh admin produksi, bukan oleh gudang.', 'warning');
-        redirect('gudang_retur.php');
-    }
+    $jq = $pdo->prepare('SELECT jenis FROM komplain_header WHERE id=?');
+    $jq->execute([(int) ($retur['komplain_id'] ?? 0)]);
+    $jenisKomplain = $jq->fetchColumn() ?: null;
+    $keluhanMutu = retur_keluhan_mutu($retur, $jenisKomplain);
 
     $ukArr = $_POST['ukuran'] ?? []; $jumArr = $_POST['jumlah'] ?? [];
     $satArr = $_POST['satuan'] ?? []; $beratArr = $_POST['berat_kg'] ?? [];
+    if (!is_array($ukArr) || count($ukArr) === 0) {
+        set_flash('Minimal satu item barang harus dicatat.', 'danger');
+        redirect('gudang_retur.php?act=form&id=' . $returId);
+    }
+    foreach ($ukArr as $i => $uk) {
+        if (trim((string) $uk) === '') { continue; }
+        if (!isset($beratArr[$i]) || (float) $beratArr[$i] <= 0) {
+            set_flash('Berat Aktual (KG) wajib diisi lebih dari 0 untuk setiap item.', 'danger');
+            redirect('gudang_retur.php?act=form&id=' . $returId);
+        }
+    }
 
     try {
         $pdo->beginTransaction();
@@ -58,11 +116,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
             $ins->execute([$headId, trim((string) $uk), (float) ($jumArr[$i] ?? 0), $satArr[$i] ?? 'roll',
                 (float) ($beratArr[$i] ?? 0), user_id(), user_id()]);
         }
-        $pdo->prepare('UPDATE retur_header SET status=\'closed\', asal_usul=?, catatan_gudang=?, modified_by=?, modified_at=? WHERE id=?')
-            ->execute([$asal, post('catatan'), user_id(), date('Y-m-d H:i:s'), $returId]);
+        if ($keluhanMutu) {
+            $pdo->prepare("UPDATE retur_header SET status='open', asal_usul='keluhan mutu', catatan_gudang=?,
+                           diteruskan_produksi_by=?, diteruskan_produksi_at=?, modified_by=?, modified_at=? WHERE id=?")
+                ->execute([post('catatan'), user_id(), date('Y-m-d H:i:s'), user_id(), date('Y-m-d H:i:s'), $returId]);
+        } else {
+            $pdo->prepare('UPDATE retur_header SET status=\'closed\', asal_usul=?, catatan_gudang=?, modified_by=?, modified_at=? WHERE id=?')
+                ->execute([$asal, post('catatan'), user_id(), date('Y-m-d H:i:s'), $returId]);
+        }
 
-        // Tutup komplain retur bila tindak lanjut produksi juga sudah selesai.
-        if (!empty($retur['komplain_id'])) {
+        // Tutup komplain retur bila tindak lanjut produksi juga sudah selesai (selain keluhan mutu).
+        if (!$keluhanMutu && !empty($retur['komplain_id'])) {
             $kid = (int) $retur['komplain_id'];
             $totalProd = (int) $pdo->query("SELECT COUNT(*) FROM produksi_retur_header WHERE komplain_id=$kid")->fetchColumn();
             $openProd = (int) $pdo->query("SELECT COUNT(*) FROM produksi_retur_header WHERE komplain_id=$kid AND status<>'closed'")->fetchColumn();
@@ -72,7 +136,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
             }
         }
         $pdo->commit();
-        set_flash('Barang kembalian dicatat dan ditutup (CLOSE) oleh gudang.');
+        set_flash($keluhanMutu
+            ? 'Hasil cek: Keluhan Mutu. Barang diteruskan ke produksi; status tetap OPEN sampai produksi menutup.'
+            : 'Barang kembalian dicatat dan ditutup (CLOSE) oleh gudang.');
         redirect('gudang_retur.php');
     } catch (PDOException $ex) {
         if ($pdo->inTransaction()) { $pdo->rollBack(); }
@@ -81,23 +147,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
     }
 }
 
-$list = $pdo->query("SELECT r.*, k.no_komplain, k.created_by AS marketing_by, k.created_at AS marketing_at,
-                     (SELECT COUNT(*) FROM retur_detail d WHERE d.retur_header_id=r.id) AS item_count
+$list = $pdo->query("SELECT r.*, k.no_komplain, k.jenis AS komplain_jenis, k.created_by AS marketing_by, k.created_at AS marketing_at,
+                     (SELECT p.id FROM produksi_retur_header p WHERE p.retur_id=r.id OR (r.komplain_id IS NOT NULL AND p.komplain_id=r.komplain_id) ORDER BY p.id DESC LIMIT 1) AS prod_id,
+                     (SELECT p.bon_no FROM produksi_retur_header p WHERE p.retur_id=r.id OR (r.komplain_id IS NOT NULL AND p.komplain_id=r.komplain_id) ORDER BY p.id DESC LIMIT 1) AS bon_no
                      FROM retur_header r
                      LEFT JOIN komplain_header k ON k.id=r.komplain_id
+                     WHERE LOWER(r.alasan)='keluhan mutu'
+                     ORDER BY r.id DESC")->fetchAll();
+$listNoKomplain = $pdo->query("SELECT r.*,
+                     (SELECT h.id FROM retur_tindakan_header h WHERE h.retur_id=r.id ORDER BY h.id DESC LIMIT 1) AS tindakan_id
+                     FROM retur_header r
+                     WHERE LOWER(r.alasan)<>'keluhan mutu'
                      ORDER BY r.id DESC")->fetchAll();
 $komplainRetur = $pdo->query("SELECT id, no_komplain, no_sj, customer, tgl_komplain, status
                               FROM komplain_header WHERE jenis='retur' ORDER BY id DESC")->fetchAll();
 
-$retur = null; $items = []; $gudangRow = null; $gudangItems = [];
+$retur = null; $items = []; $gudangRow = null; $gudangItems = []; $keluhanMutu = false; $sudahDiteruskan = false;
 $komplainData = null; $komplainItems = []; $komplainKg = [];
 if ($act === 'form' && $id > 0) {
     $stmt = $pdo->prepare('SELECT * FROM retur_header WHERE id=?');
     $stmt->execute([$id]); $retur = $stmt->fetch();
-    if ($retur && strtolower((string) $retur['alasan']) === 'keluhan mutu' && !empty($retur['komplain_id']) && status_is_open($retur['status'])) {
-        set_flash('Retur keluhan mutu dari komplain ditutup oleh admin produksi, bukan oleh gudang.', 'warning');
-        redirect('gudang_retur.php');
-    }
     if ($retur) {
         $stmt = $pdo->prepare('SELECT * FROM retur_detail WHERE retur_header_id=? ORDER BY id');
         $stmt->execute([$id]); $items = $stmt->fetchAll();
@@ -120,6 +189,8 @@ if ($act === 'form' && $id > 0) {
         foreach ($komplainItems as $ki) {
             $komplainKg[$ki['ukuran']] = (float) ($ki['jumlah_kg'] ?? 0);
         }
+        $keluhanMutu = retur_keluhan_mutu($retur, $komplainData['jenis'] ?? null);
+        $sudahDiteruskan = !empty($retur['diteruskan_produksi_at']) && status_is_open($retur['status']);
     }
 }
 
@@ -128,11 +199,66 @@ $tabsStatus = status_tabs_dari(array_merge($list, $komplainRetur), $statusSekara
 $list = status_pisah($list, $statusSekarang);
 $komplainRetur = status_pisah($komplainRetur, $statusSekarang);
 
+$returNoKomplain = null; $tindakanGudang = ''; $tindakanGudangTgl = date('Y-m-d');
+if ($act === 'form_no_komplain' && $id > 0) {
+    $qr = $pdo->prepare("SELECT * FROM retur_header WHERE id=? AND LOWER(alasan)<>'keluhan mutu'");
+    $qr->execute([$id]); $returNoKomplain = $qr->fetch();
+    if ($returNoKomplain) {
+        $qh = $pdo->prepare('SELECT * FROM retur_tindakan_header WHERE retur_id=? ORDER BY id DESC LIMIT 1');
+        $qh->execute([$id]); $th = $qh->fetch();
+        if ($th) {
+            $tindakanGudangTgl = $th['tgl_tindakan'];
+            $qd = $pdo->prepare('SELECT tindakan FROM retur_tindakan_detail WHERE retur_tindakan_header_id=? ORDER BY id DESC LIMIT 1');
+            $qd->execute([(int) $th['id']]); $tindakanGudang = (string) $qd->fetchColumn();
+        }
+    }
+}
+
 $pageTitle = 'Retur Gudang';
 require __DIR__ . '/header.php';
 ?>
 
-<?php if ($act === 'form' && $retur): ?>
+<?php if ($act === 'form_no_komplain' && $returNoKomplain): ?>
+<section>
+  <div class="page-heading">
+    <div><h1>Tindak Lanjut Barang Kembalian - No Complain</h1>
+      <div class="page-subtitle"><?= e($returNoKomplain['no_retur']) ?> &middot; SJ <?= e($returNoKomplain['no_sj']) ?></div></div>
+    <a class="btn btn-outline-secondary" href="<?= BASE_URL ?>gudang_retur.php">&larr; Kembali</a>
+  </div>
+  <?= audit_card($returNoKomplain, 'Audit Input Satpam') ?>
+  <form method="post" action=""<?= form_readonly_attr($returNoKomplain['status'] ?? '') ?>>
+    <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+    <input type="hidden" name="action" value="save_tindakan_gudang">
+    <input type="hidden" name="retur_id" value="<?= (int) $returNoKomplain['id'] ?>">
+    <div class="card card-mcp">
+      <div class="card-header">Data Barang Kembali</div>
+      <div class="card-body">
+        <dl class="kv">
+          <dt>Customer</dt><dd><?= e($returNoKomplain['customer']) ?></dd>
+          <dt>No. SJ</dt><dd><?= e($returNoKomplain['no_sj']) ?></dd>
+          <dt>Nopol / Sopir</dt><dd><?= e($returNoKomplain['nopol']) ?> / <?= e($returNoKomplain['nama_sopir']) ?></dd>
+          <dt>Tgl Kembali</dt><dd><?= e(format_tanggal($returNoKomplain['tgl_kembali'])) ?></dd>
+          <dt>Alasan Kembali</dt><dd><?= e($returNoKomplain['alasan']) ?><?= $returNoKomplain['alasan_lain'] ? ' (' . e($returNoKomplain['alasan_lain']) . ')' : '' ?></dd>
+          <dt>Item</dt><dd><?= e(ringkasan_item_lengkap((int) $returNoKomplain['id'])) ?></dd>
+          <dt>Status</dt><dd><?= status_tiket($returNoKomplain['status']) ?></dd>
+        </dl>
+      </div>
+    </div>
+    <div class="card card-mcp">
+      <div class="card-header">Tindakan Gudang</div>
+      <div class="card-body">
+        <div class="mb-3"><label class="form-label">Tanggal Tindakan</label>
+          <input type="date" class="form-control" name="tgl_tindakan" required value="<?= e($tindakanGudangTgl) ?>"></div>
+        <div class="mb-3"><label class="form-label">Tindakan selanjutnya <span class="text-danger">*</span></label>
+          <textarea class="form-control" name="tindakan" rows="4" required
+                    placeholder="Tuliskan tindakan gudang terhadap barang kembalian ini"><?= e($tindakanGudang) ?></textarea></div>
+      </div>
+    </div>
+    <button type="submit" class="btn btn-primary">Simpan &amp; Tutup</button>
+  </form>
+</section>
+<?php elseif ($act === 'form' && $retur): ?>
+
 <section>
   <div class="page-heading">
     <div><h1>Catat Barang Kembalian</h1><div class="page-subtitle">Retur <?= e($retur['no_retur']) ?> &middot; SJ <?= e($retur['no_sj']) ?></div></div>
@@ -140,7 +266,7 @@ require __DIR__ . '/header.php';
   </div>
   <?= audit_card($retur ?: null, 'Audit Input Satpam') ?>
   <?= audit_card($gudangRow ?: null, 'Audit Penerimaan Gudang') ?>
-  <form method="post" action=""<?= form_readonly_attr($retur['status'] ?? '') ?>>
+  <form method="post" action=""<?= $sudahDiteruskan ? ' data-readonly' : form_readonly_attr($retur['status'] ?? '') ?>>
     <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
     <input type="hidden" name="action" value="save">
     <input type="hidden" name="retur_id" value="<?= (int)$retur['id'] ?>">
@@ -153,6 +279,7 @@ require __DIR__ . '/header.php';
           <dt>Customer</dt><dd><?= e($retur['customer']) ?></dd>
           <dt>Tgl Kembali</dt><dd><?= e(format_tanggal($retur['tgl_kembali'])) ?></dd>
           <dt>Alasan Satpam</dt><dd><?= alasan_badge($retur['alasan']) ?></dd>
+          <dt>Keterangan Satpam</dt><dd><?= e(implode('; ', array_filter(array_column($items, 'keterangan'))) ?: '-') ?></dd>
           <dt>Status</dt><dd><?= status_tiket($retur['status']) ?></dd>
           <dt>Dicatat Satpam</dt><dd><?= user_label($retur['created_by']) ?> &middot; <?= e(format_waktu($retur['created_at'])) ?></dd>
           <?php if ($komplainData): ?>
@@ -246,7 +373,13 @@ require __DIR__ . '/header.php';
         </table></div>
       </div>
     </div>
-    <button type="submit" class="btn btn-success" data-confirm="Simpan dan tutup (CLOSE) retur ini?">Simpan &amp; Close</button>
+    <?php if ($sudahDiteruskan): ?>
+      <a class="btn btn-secondary" href="<?= BASE_URL ?>gudang_retur.php">Menunggu Produksi</a>
+    <?php else: ?>
+      <button type="submit" class="btn btn-success" data-confirm="<?= $keluhanMutu ? 'Proses ke produksi? Status retur tetap OPEN.' : 'Simpan dan tutup (CLOSE) retur ini?' ?>">
+        <?= $keluhanMutu ? 'Proses ke Produksi' : ($gudangRow ? 'Update Data' : 'Simpan &amp; Close') ?>
+      </button>
+    <?php endif; ?>
   </form>
 </section>
 <?php else: ?>
@@ -286,6 +419,33 @@ require __DIR__ . '/header.php';
 
   <div class="card card-mcp">
     <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <span>Daftar Barang Kembalian - No Complain <span class="badge bg-secondary"><?= count($listNoKomplain) ?></span></span>
+    </div>
+    <div class="card-body p-0">
+      <div class="table-toolbar">
+        <input type="search" class="form-control form-control-sm" placeholder="Cari no. retur / SJ / customer..."
+               data-filter-table="tabelNoKomplain" aria-label="Cari barang kembalian tanpa komplain">
+      </div>
+      <div class="mobile-scroll-hint">Geser tabel ke samping untuk melihat kolom lain &rarr;</div>
+      <?php if (!$listNoKomplain): ?><div class="empty-state">Belum ada barang kembalian tanpa komplain.</div>
+      <?php else: ?>
+        <div class="table-responsive-mcp table-scroll-box"><table class="table table-mcp mb-0" id="tabelNoKomplain" style="min-width:900px">
+          <thead><tr><th>No. Retur</th><th>No. SJ</th><th>Customer</th><th>Alasan</th><th>Tgl Kembali</th><th>Status</th><th>Aksi</th></tr></thead>
+          <tbody><?php foreach ($listNoKomplain as $n): ?><tr>
+            <td><?= e($n['no_retur']) ?></td><td><?= e($n['no_sj']) ?></td><td><?= e($n['customer']) ?></td>
+            <td><?= e($n['alasan']) ?><?= $n['alasan_lain'] ? ' (' . e($n['alasan_lain']) . ')' : '' ?></td>
+            <td><?= e(format_tanggal($n['tgl_kembali'])) ?></td><td><?= status_tiket($n['status']) ?></td>
+            <td class="action-col"><a class="btn btn-sm <?= $n['tindakan_id'] ? 'btn-outline-secondary' : 'btn-outline-primary' ?>"
+                 href="<?= BASE_URL ?>gudang_retur.php?act=form_no_komplain&id=<?= (int) $n['id'] ?>">
+                <?= $n['tindakan_id'] ? 'Lihat' : 'Proses' ?></a></td>
+          </tr><?php endforeach; ?></tbody>
+        </table></div>
+      <?php endif; ?>
+    </div>
+  </div>
+
+  <div class="card card-mcp">
+    <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
       <span>Daftar Barang Kembalian <span class="badge bg-secondary"><?= count($list) ?></span></span>
       <?php if (count($list) > 8): ?>
         <button type="button" class="btn btn-sm btn-outline-secondary" data-toggle-rows="tabelRetur">Tampilkan semua</button>
@@ -313,7 +473,9 @@ require __DIR__ . '/header.php';
               <?php else: ?>-<?php endif; ?>
             </td>
             <td class="small"><?= user_label($r['created_by']) ?><br><span class="text-mute"><?= e(format_waktu($r['created_at'])) ?></span></td>
-            <td><?= alasan_badge($r['alasan']) ?></td>
+            <td><?= alasan_badge($r['alasan']) ?>
+            <?php if (!empty($r['alasan_lain'])): ?><div class="text-mute small"><?= e($r['alasan_lain']) ?></div><?php endif; ?>
+            </td>
             <td><?= $r['asal_usul'] ? e(ucfirst($r['asal_usul'])) : '<span class="text-mute small">Belum dicek gudang</span>' ?></td>
             <td class="small">
               <?php if (!empty($r['keterangan_produksi'])): ?>
@@ -321,14 +483,17 @@ require __DIR__ . '/header.php';
                 <span class="text-mute"><?= user_label($r['produksi_selesai_by']) ?> &middot; <?= e(format_waktu($r['produksi_selesai_at'])) ?></span>
               <?php else: ?>-<?php endif; ?>
             </td>
-            <td><?= (int)$r['item_count'] ?></td><td><?= status_tiket($r['status']) ?></td>
+            <td class="small"><?= e(ringkasan_item_lengkap((int) $r['id'])) ?></td><td><?= status_tiket($r['status']) ?></td>
             <td class="action-col">
               <?php if (!status_is_open($r['status'])): ?>
                 <a class="btn btn-sm btn-outline-secondary" href="<?= BASE_URL ?>gudang_retur.php?act=form&id=<?= (int)$r['id'] ?>">Lihat</a>
-              <?php elseif (strtolower((string) $r['alasan']) === 'keluhan mutu' && !empty($r['komplain_id'])): ?>
-                <span class="badge bg-info text-dark">Ditutup produksi</span>
+              <?php elseif (!empty($r['diteruskan_produksi_at'])): ?>
+                <span class="badge bg-warning text-dark">Menunggu produksi</span>
               <?php else: ?>
                 <a class="btn btn-sm btn-outline-primary" href="<?= BASE_URL ?>gudang_retur.php?act=form&id=<?= (int)$r['id'] ?>">Proses</a>
+              <?php endif; ?>
+              <?php if (!empty($r['bon_no'])): ?>
+                <a class="btn btn-sm btn-outline-success" href="<?= BASE_URL ?>bon_retur.php?id=<?= (int) $r['prod_id'] ?>">View Bon</a>
               <?php endif; ?>
             </td>
               </tr>

@@ -202,7 +202,7 @@ require __DIR__ . '/header.php';
         </div>
       </div>
     </div>
-    <button type="submit" class="btn btn-primary" data-confirm="Simpan hasil QC dan lanjutkan alur?">Simpan Verifikasi QC</button>
+    <button type="submit" class="btn btn-primary" data-confirm="Simpan hasil QC dan lanjutkan alur?"><?= $qcData ? 'Update Data' : 'Simpan Verifikasi QC' ?></button>
   </form>
 </section>
 <?php else: ?>

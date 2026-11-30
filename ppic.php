@@ -194,7 +194,7 @@ require __DIR__ . '/header.php';
         </div>
       </div>
     </div>
-    <button type="submit" class="btn btn-primary">Simpan &amp; Teruskan ke QC</button>
+    <button type="submit" class="btn btn-primary"><?= $produksi ? 'Update Data' : 'Simpan &amp; Teruskan ke QC' ?></button>
   </form>
 </section>
 <?php else: ?>

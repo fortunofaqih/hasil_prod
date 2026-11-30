@@ -11,7 +11,7 @@ if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dari)) { $dari = date('Y-m-d'); }
 if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $sampai)) { $sampai = date('Y-m-d'); }
 if ($dari > $sampai) { [$dari, $sampai] = [$sampai, $dari]; }
 
-$stmt = $pdo->prepare('SELECT * FROM retur_header WHERE tgl_kembali BETWEEN ? AND ? ORDER BY tgl_kembali ASC, id ASC');
+$stmt = $pdo->prepare('SELECT r.*, (SELECT d.tindakan FROM retur_tindakan_header h JOIN retur_tindakan_detail d ON d.retur_tindakan_header_id=h.id WHERE h.retur_id=r.id ORDER BY h.id DESC LIMIT 1) AS tindakan_gudang FROM retur_header r WHERE r.tgl_kembali BETWEEN ? AND ? ORDER BY r.tgl_kembali ASC, r.id ASC');
 $stmt->execute([$dari, $sampai]);
 $rows = $stmt->fetchAll();
 
@@ -33,7 +33,7 @@ require __DIR__ . '/header.php';
   .laporan-kop { text-align: center; margin-bottom: 14px; }
   .laporan-kop h1 { font-size: 18pt; margin: 0; }
   .laporan-kop .sub { font-size: 10pt; }
-  .laporan-tabel { width: 100%; border-collapse: collapse; }
+  .laporan-tabel { width: 100%; min-width: 1180px; border-collapse: collapse; }
   .laporan-tabel th, .laporan-tabel td { border: 1px solid #333; padding: 4px 5px; vertical-align: top; font-size: 9pt; }
   .laporan-tabel thead th { background: #e9ecef; font-weight: 700; }
   .laporan-ringkas { margin-top: 10px; font-size: 10pt; }
@@ -42,6 +42,7 @@ require __DIR__ . '/header.php';
     .app-header, .app-footer, .no-print, .page-heading { display: none !important; }
     .card, .card-mcp { border: 0 !important; box-shadow: none !important; margin: 0 !important; }
     .card-body, .card-header { padding: 0 !important; border: 0 !important; background: #fff !important; }
+    .laporan-tabel { width: 100% !important; min-width: 0 !important; table-layout: fixed !important; }
     .laporan-tabel thead { display: table-header-group; }
     .laporan-tabel tr { break-inside: avoid; page-break-inside: avoid; }
     .laporan-kop { margin-bottom: 8px; }
@@ -88,20 +89,22 @@ require __DIR__ . '/header.php';
       <?php if (!$rows): ?>
         <div class="empty-state">Tidak ada barang kembalian pada periode ini.</div>
       <?php else: ?>
-        <div class="table-responsive-mcp">
+        <div class="mobile-scroll-hint">Geser tabel ke samping untuk melihat kolom lain &rarr;</div>
+          <div class="table-responsive-mcp">
           <table class="laporan-tabel">
             <thead>
               <tr>
                 <th style="width:4%">No</th>
-                <th style="width:10%">No SJ</th>
-                <th style="width:10%">Nopol</th>
-                <th style="width:11%">Sopir</th>
-                <th style="width:15%">Customer</th>
-                <th style="width:14%">Alasan</th>
-                <th style="width:14%">Item</th>
-                <th style="width:8%">Jumlah</th>
-                <th style="width:7%">Satuan</th>
-                <th style="width:17%">Keterangan</th>
+                <th style="width:8%">No SJ</th>
+                <th style="width:8%">Nopol</th>
+                <th style="width:9%">Sopir</th>
+                <th style="width:12%">Customer</th>
+                <th style="width:11%">Alasan</th>
+                <th style="width:12%">Item</th>
+                <th style="width:6%">Jumlah</th>
+                <th style="width:6%">Satuan</th>
+                <th style="width:10%">Keterangan</th>
+                <th style="width:14%">Tindakan Gudang</th>
               </tr>
             </thead>
             <tbody>
@@ -115,7 +118,8 @@ require __DIR__ . '/header.php';
                       <td rowspan="<?= count($det) ?>"><?= e($r['nopol']) ?></td>
                       <td rowspan="<?= count($det) ?>"><?= e($r['nama_sopir']) ?></td>
                       <td rowspan="<?= count($det) ?>"><?= e($r['customer']) ?></td>
-                      <td rowspan="<?= count($det) ?>"><?= e(ucfirst((string) $r['alasan'])) ?></td>
+                      <td rowspan="<?= count($det) ?>"><?= e(alasan_teks($r['alasan'], $r['alasan_lain'] ?? '')) ?></td>
+                      <td rowspan="<?= count($det) ?>"><?= e($r['tindakan_gudang'] ?: '-') ?></td>
                     <?php endif; ?>
                     <td><?= e($d['ukuran']) ?></td>
                     <td><?= e(format_angka($d['jumlah'])) ?></td>

@@ -150,6 +150,21 @@ document.addEventListener('DOMContentLoaded', function () {
     hitung();
   });
 
+  // Tampilkan input bebas saat Jenis Penyelesaian = Other.
+  var jenisLain = document.getElementById('jenisLainWrap');
+  if (jenisLain) {
+    var inputJenis = document.getElementById('jenis_selesai_lain');
+    function perbaruiJenisLain() {
+      var pilih = document.querySelector('select[name="jenis_selesai"]');
+      var lain = !!pilih && pilih.value === 'other';
+      jenisLain.classList.toggle('d-none', !lain);
+      inputJenis.required = lain;
+      if (lain) { inputJenis.focus(); }
+    }
+    document.querySelector('select[name="jenis_selesai"]').addEventListener('change', perbaruiJenisLain);
+    perbaruiJenisLain();
+  }
+
   // Data CLOSE: form hanya bisa dilihat, tidak bisa diubah.
   document.querySelectorAll('form[data-readonly]').forEach(function (form) {
     form.querySelectorAll('input, select, textarea, button').forEach(function (el) {
@@ -161,4 +176,21 @@ document.addEventListener('DOMContentLoaded', function () {
     info.innerHTML = '<i class="bi bi-lock"></i> Data sudah CLOSE. Hanya bisa dilihat, tidak bisa diubah.';
     form.prepend(info);
   });
+
+  // Tampilkan input bebas saat alasan "Lainnya" dipilih.
+  var alasanLain = document.getElementById('alasanLainWrap');
+  if (alasanLain) {
+    var inputLain = alasanLain.querySelector('input');
+    function perbaruiAlasanLain() {
+      var terpilih = document.querySelector('input[name="alasan"]:checked');
+      var lain = !!terpilih && terpilih.value === 'lainnya';
+      alasanLain.classList.toggle('d-none', !lain);
+      inputLain.required = lain;
+      if (lain) { inputLain.focus(); }
+    }
+    document.querySelectorAll('input[name="alasan"]').forEach(function (radio) {
+      radio.addEventListener('change', perbaruiAlasanLain);
+    });
+    perbaruiAlasanLain();
+  }
 });

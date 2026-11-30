@@ -244,7 +244,7 @@ require __DIR__ . '/header.php';
         </div>
       </div>
     </div>
-    <button type="submit" class="btn btn-primary" data-confirm="Simpan data gudang dan ajukan ke manager?">Simpan &amp; Ajukan ke Manager</button>
+    <button type="submit" class="btn btn-primary" data-confirm="Simpan data gudang dan ajukan ke manager?"><?= $gData ? 'Update Data' : 'Simpan &amp; Ajukan ke Manager' ?></button>
   </form>
 </section>
 <?php else: ?>

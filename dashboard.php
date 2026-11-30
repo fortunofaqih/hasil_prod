@@ -8,6 +8,13 @@ $role = $user['role'];
 $showReport = in_array($role, ['manager', 'admin'], true);
 if ($showReport) {
     $statusData = report_status_counts();
+    $tahunList = report_retur_tahun();
+    $tahunDipilih = (int) ($_GET['tahun'] ?? date('Y'));
+    if (!in_array($tahunDipilih, $tahunList, true)) { $tahunList[] = $tahunDipilih; }
+    rsort($tahunList);
+    $satuanDipilih = strtoupper((string) ($_GET['satuan'] ?? 'KG'));
+    if (!in_array($satuanDipilih, ['KG', 'ROLL', 'BAL', 'LEMBAR'], true)) { $satuanDipilih = 'KG'; }
+    $returBulanData = report_retur_close_bulan($tahunDipilih, $satuanDipilih);
     $jsonFlags  = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
 }
 
@@ -56,10 +63,18 @@ if ($role === 'satpam') {
 }
 
 $statusSekarang = status_filter();
-$tabsStatus = status_tabs_dari(array_merge($recent, $returRecent, $prodRecent), $statusSekarang);
-$recent = status_pisah($recent, $statusSekarang);
-$returRecent = status_pisah($returRecent, $statusSekarang);
-$prodRecent = status_pisah($prodRecent, $statusSekarang);
+if ($role === 'satpam') {
+    // Dashboard satpam hanya menghitung data barang kembalian, bukan DO.
+    $tabsStatus = status_tabs_dari($returRecent, $statusSekarang);
+    $returRecent = status_pisah($returRecent, $statusSekarang);
+} elseif ($role === 'produksi') {
+    // Dashboard produksi hanya menghitung komplain retur, bukan DO.
+    $tabsStatus = status_tabs_dari($prodRecent, $statusSekarang);
+    $prodRecent = status_pisah($prodRecent, $statusSekarang);
+} else {
+    $tabsStatus = status_tabs_dari($recent, $statusSekarang);
+    $recent = status_pisah($recent, $statusSekarang);
+}
 
 $pageTitle = 'Dashboard';
 require __DIR__ . '/header.php';
@@ -151,7 +166,8 @@ require __DIR__ . '/header.php';
             <thead><tr><th>No. Retur</th><th>No. SJ</th><th>Nopol</th><th>Customer</th><th>Alasan</th><th>Status</th></tr></thead>
             <tbody><?php foreach ($returRecent as $r): ?><tr>
               <td><?= e($r['no_retur']) ?></td><td><?= e($r['no_sj']) ?></td><td><?= e($r['nopol']) ?></td>
-              <td><?= e($r['customer']) ?></td><td><?= alasan_badge($r['alasan']) ?></td>
+              <td><?= e($r['customer']) ?></td><td><?= alasan_badge($r['alasan']) ?>
+              <?php if (!empty($r['alasan_lain'])): ?><div class="text-mute small"><?= e($r['alasan_lain']) ?></div><?php endif; ?></td>
               <td><?= status_tiket($r['status']) ?></td>
             </tr><?php endforeach; ?></tbody>
           </table></div>
@@ -217,6 +233,38 @@ require __DIR__ . '/header.php';
     </div>
   </div>
 
+  <div class="card card-mcp mt-4">
+    <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <span>Total Barang Retur CLOSE per Bulan &mdash; Tahun <?= (int) $tahunDipilih ?></span>
+      <span class="small text-mute">Satuan: <?= e($satuanDipilih) ?></span>
+    </div>
+    <div class="card-body">
+      <form method="get" action="" class="row g-2 align-items-end mb-3">
+        <input type="hidden" name="status" value="<?= e(status_filter()) ?>">
+        <div class="col-6 col-md-3">
+          <label class="form-label small">Tahun</label>
+          <select class="form-select form-select-sm" name="tahun">
+            <?php foreach ($tahunList as $t): ?>
+              <option value="<?= (int) $t ?>" <?= (int) $t === $tahunDipilih ? 'selected' : '' ?>><?= (int) $t ?></option>
+            <?php endforeach; ?>
+          </select>
+        </div>
+        <div class="col-6 col-md-3">
+          <label class="form-label small">Satuan</label>
+          <select class="form-select form-select-sm" name="satuan">
+            <?php foreach (['KG', 'ROLL', 'BAL', 'LEMBAR'] as $s): ?>
+              <option value="<?= $s ?>" <?= $s === $satuanDipilih ? 'selected' : '' ?>><?= $s ?></option>
+            <?php endforeach; ?>
+          </select>
+        </div>
+        <div class="col-12 col-md-3">
+          <button type="submit" class="btn btn-sm btn-primary">Tampilkan</button>
+        </div>
+      </form>
+      <div class="chart-box"><canvas id="chartReturClose" aria-label="Grafik total barang retur close per bulan"></canvas></div>
+    </div>
+  </div>
+
   <script src="<?= BASE_URL ?>library/chartjs/chart.umd.js"></script>
   <script>
   (function () {
@@ -236,6 +284,27 @@ require __DIR__ . '/header.php';
         responsive: true,
         maintainAspectRatio: false,
         cutout: '58%',
+        plugins: { legend: { position: 'bottom' } }
+      }
+    });
+
+    var returBulan = <?= json_encode($returBulanData, $jsonFlags) ?>;
+    var satuan = <?= json_encode($satuanDipilih, $jsonFlags) ?>;
+    new Chart(document.getElementById('chartReturClose'), {
+      type: 'bar',
+      data: {
+        labels: returBulan.map(function (r) { return r.label; }),
+        datasets: [{
+          label: 'Total retur CLOSE (' + satuan + ')',
+          data: returBulan.map(function (r) { return r.total; }),
+          backgroundColor: '#0d4f8b',
+          borderRadius: 4
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        scales: { y: { beginAtZero: true, ticks: { precision: 0 } } },
         plugins: { legend: { position: 'bottom' } }
       }
     });

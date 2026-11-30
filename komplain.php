@@ -7,6 +7,7 @@ $pdo = db();
 $act = $_GET['act'] ?? 'list';
 $id = (int) ($_GET['id'] ?? 0);
 $satuanList = ['roll', 'bal', 'KG', 'lembar'];
+$kategoriList = ['HD', 'HD POTONG', 'HD ROLL', 'PP', 'PP POTONG', 'PP ROLL', 'PE', 'PE POTONG', 'PE ROLL'];
 
 // Konfirmasi marketing atas retur mandiri satpam.
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'confirm_retur') {
@@ -45,6 +46,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
     $kgArr = $_POST['jumlah_kg'] ?? [];
     $noSj = strtoupper(post('no_sj'));
     if ($noSj === '') { $noSj = '-'; }
+    $kategori = post('kategori');
+    if (!in_array($kategori, $kategoriList, true)) { $kategori = null; }
+    $tglKirim = post('tgl_kirim');
+    if ($tglKirim === '') { $tglKirim = null; }
+    $noMcp = strtoupper(trim((string) post('no_mcp')));
+    if ($noMcp === '') { $noMcp = null; }
 
     if (post('customer') === '' || !is_array($ukuranArr) || count($ukuranArr) === 0) {
         set_flash('Lengkapi field wajib dan minimal satu item.', 'danger');
@@ -73,8 +80,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
         if ($editId > 0) {
             $old = $pdo->prepare('SELECT bukti_keluhan, bukti_selesai FROM komplain_header WHERE id=?');
             $old->execute([$editId]); $existing = $old->fetch();
-            $fields = 'no_sj=?, customer=?, tgl_komplain=?, jenis=?, status=?, keterangan_selesai=?, modified_by=?, modified_at=?';
-            $params = [$noSj, post('customer'), post('tgl_komplain'), $jenis,
+            $fields = 'no_sj=?, customer=?, tgl_komplain=?, kategori=?, tgl_kirim=?, no_mcp=?, jenis=?, status=?, keterangan_selesai=?, modified_by=?, modified_at=?';
+            $params = [$noSj, post('customer'), post('tgl_komplain'), $kategori, $tglKirim, $noMcp, $jenis,
                 $jenis === 'komplain_saja' ? 'closed' : 'open', post('keterangan_selesai'), user_id(), date('Y-m-d H:i:s')];
             if ($buktiKeluhan) { $fields .= ', bukti_keluhan=?'; $params[] = $buktiKeluhan; }
             if ($buktiSelesai) { $fields .= ', bukti_selesai=?'; $params[] = $buktiSelesai; }
@@ -85,9 +92,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
         } else {
             $noKomplain = nomor_otomatis('KMP', 'komplain_header', 'id');
             $pdo->prepare('INSERT INTO komplain_header
-                (no_komplain, no_sj, customer, tgl_komplain, jenis, status, bukti_keluhan, bukti_selesai, keterangan_selesai, created_by, modified_by, created_at, modified_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,NOW(),NOW())')
-                ->execute([$noKomplain, $noSj, post('customer'), post('tgl_komplain'), $jenis,
+                (no_komplain, no_sj, customer, tgl_komplain, kategori, tgl_kirim, no_mcp, jenis, status, bukti_keluhan, bukti_selesai, keterangan_selesai, created_by, modified_by, created_at, modified_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW(),NOW())')
+                ->execute([$noKomplain, $noSj, post('customer'), post('tgl_komplain'), $kategori, $tglKirim, $noMcp, $jenis,
                     $jenis === 'komplain_saja' ? 'closed' : 'open', $buktiKeluhan, $buktiSelesai,
                     post('keterangan_selesai'), user_id(), user_id()]);
             $komplainId = (int) $pdo->lastInsertId();
@@ -131,7 +138,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'delete') {
     redirect('komplain.php');
 }
 
-$list = $pdo->query('SELECT k.*, (SELECT COUNT(*) FROM komplain_detail d WHERE d.komplain_header_id=k.id) AS item_count
+$list = $pdo->query('SELECT k.*, (SELECT COUNT(*) FROM komplain_detail d WHERE d.komplain_header_id=k.id) AS item_count,
+                     (SELECT d.tindakan FROM komplain_tindakan_header h JOIN komplain_tindakan_detail d ON d.komplain_tindakan_header_id=h.id WHERE h.komplain_id=k.id ORDER BY h.id DESC LIMIT 1) AS tindakan_produksi
                      FROM komplain_header k ORDER BY k.id DESC')->fetchAll();
 $returTerkait = $pdo->query("SELECT r.no_retur, r.no_sj, r.customer, r.tgl_kembali, r.alasan, r.status
                              FROM retur_header r WHERE r.alasan='keluhan mutu' ORDER BY r.id DESC")->fetchAll();
@@ -180,8 +188,19 @@ require __DIR__ . '/header.php';
             <div class="field-hint">Kosong boleh — akan disimpan sebagai &ldquo;-&rdquo;.</div></div>
           <div class="col-12 col-md-6"><label class="form-label">Customer <span class="text-danger">*</span></label>
             <input class="form-control" name="customer" required value="<?= e($edit['customer'] ?? '') ?>"></div>
-          <div class="col-12 col-md-6"><label class="form-label">Tanggal Komplain</label>
+          <div class="col-12 col-md-4"><label class="form-label">Tanggal Komplain</label>
             <input type="date" class="form-control" name="tgl_komplain" value="<?= e($edit['tgl_komplain'] ?? date('Y-m-d')) ?>"></div>
+          <div class="col-12 col-md-4"><label class="form-label">Kategori</label>
+            <select class="form-select" name="kategori">
+              <option value="">-- Pilih Kategori --</option>
+              <?php foreach ($kategoriList as $kat): ?>
+                <option value="<?= e($kat) ?>" <?= (($edit['kategori'] ?? '') === $kat) ? 'selected' : '' ?>><?= e($kat) ?></option>
+              <?php endforeach; ?>
+            </select></div>
+          <div class="col-12 col-md-4"><label class="form-label">Tanggal Kirim</label>
+            <input type="date" class="form-control" name="tgl_kirim" value="<?= e($edit['tgl_kirim'] ?? '') ?>"></div>
+          <div class="col-12 col-md-4"><label class="form-label">No. MCP</label>
+            <input class="form-control" name="no_mcp" placeholder="Contoh: MCP-1234" value="<?= e($edit['no_mcp'] ?? '') ?>"></div>
           <div class="col-12"><label class="form-label">Jenis Penanganan <span class="text-danger">*</span></label>
             <div class="row g-3">
               <div class="col-12 col-md-6">
@@ -262,7 +281,7 @@ require __DIR__ . '/header.php';
         </div>
       </div>
     </div>
-    <button type="submit" class="btn btn-primary">Kirim Komplain</button>
+    <button type="submit" class="btn btn-primary"><?= $edit ? 'Update Data' : 'Kirim Komplain' ?></button>
   </form>
 </section>
 <?php else: ?>
@@ -296,7 +315,9 @@ require __DIR__ . '/header.php';
               <tr>
                 <td><?= e($r['no_retur']) ?></td><td><?= e($r['no_sj']) ?></td><td><?= e($r['nopol']) ?></td>
                 <td><?= e($r['nama_sopir']) ?></td><td><?= e($r['customer']) ?></td>
-                <td><?= alasan_badge($r['alasan']) ?></td><td><?= e(ringkasan_item('retur_detail', 'retur_header_id', (int)$r['id'])) ?></td>
+                <td><?= alasan_badge($r['alasan']) ?>
+                  <?php if (!empty($r['alasan_lain'])): ?><div class="text-mute small"><?= e($r['alasan_lain']) ?></div><?php endif; ?>
+                </td><td><?= e(ringkasan_item('retur_detail', 'retur_header_id', (int)$r['id'])) ?></td>
                 <td class="small">
                   <?php if ($r['marketing_confirm'] === 'yes'): ?>
                     <span class="badge bg-success text-white">confirm by <?= e(user_username($r['marketing_confirm_by'])) ?></span><br>
@@ -335,7 +356,8 @@ require __DIR__ . '/header.php';
           <thead><tr><th>No. Retur</th><th>No. SJ</th><th>Customer</th><th>Tgl Kembali</th><th>Alasan</th><th>Status</th></tr></thead>
           <tbody><?php foreach ($returTerkait as $r): ?><tr>
             <td><?= e($r['no_retur']) ?></td><td><?= e($r['no_sj']) ?></td><td><?= e($r['customer']) ?></td>
-            <td><?= e(format_tanggal($r['tgl_kembali'])) ?></td><td><?= alasan_badge($r['alasan']) ?></td>
+            <td><?= e(format_tanggal($r['tgl_kembali'])) ?></td><td><?= alasan_badge($r['alasan']) ?>
+              <?php if (!empty($r['alasan_lain'])): ?><div class="text-mute small"><?= e($r['alasan_lain']) ?></div><?php endif; ?></td>
             <td><?= status_tiket($r['status']) ?></td>
           </tr><?php endforeach; ?></tbody>
         </table></div>
@@ -348,17 +370,21 @@ require __DIR__ . '/header.php';
   <div class="card card-mcp">
     <div class="card-header">Laporan Komplain</div>
     <div class="card-body p-0">
-      <?php if (!$list): ?><div class="empty-state">Belum ada komplain.</div>
-      <?php else: ?>
-        <div class="table-responsive-mcp"><table data-scalable data-search-placeholder="Cari data..." class="table table-mcp mb-0" style="min-width:760px">
-          <thead><tr><th>No. Komplain</th><th>No. SJ</th><th>Customer</th><th>Jenis</th><th>Jml Item</th><th>Status</th><th>Aksi</th></tr></thead>
+    <?php if (!$list): ?><div class="empty-state">Belum ada komplain.</div>
+    <?php else: ?>
+    <div class="table-responsive-mcp"><table data-scalable data-search-placeholder="Cari data..." class="table table-mcp mb-0" style="min-width:1180px">
+          <thead><tr><th>No. Komplain</th><th>No. SJ</th><th>Customer</th><th>Kategori</th><th>Tgl Kirim</th><th>No. MCP</th><th>Jenis</th><th>Jml Item</th><th>Status</th><th>Tindakan Produksi</th><th>Aksi</th></tr></thead>
           <tbody>
             <?php foreach ($list as $k): ?>
               <tr>
                 <td><?= e($k['no_komplain']) ?></td><td><?= e($k['no_sj']) ?></td><td><?= e($k['customer']) ?></td>
+                <td><?= e($k['kategori'] ?: '-') ?></td>
+                <td><?= e($k['tgl_kirim'] ? date('d-M-y', strtotime((string) $k['tgl_kirim'])) : '-') ?></td>
+                <td><?= e($k['no_mcp'] ?: '-') ?></td>
                 <td><?= $k['jenis'] === 'retur' ? '<span class="badge bg-danger">Retur</span>' : 'Komplain saja' ?></td>
                 <td><?= e(ringkasan_item('komplain_detail', 'komplain_header_id', (int)$k['id'])) ?></td><td><?= status_tiket($k['status']) ?></td>
-                <td class="action-col">
+                                <td class="small"><?= e($k['tindakan_produksi'] ?: '-') ?></td>
+                                <td class="action-col">
                   <?php if (status_is_open($k['status'])): ?>
                   <a class="btn btn-sm btn-outline-primary" href="<?= BASE_URL ?>komplain.php?act=form&id=<?= (int)$k['id'] ?>">Edit</a>
                   <form method="post" action="" class="d-inline">

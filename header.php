@@ -29,7 +29,7 @@ $flash = get_flash();
   <link rel="icon" href="<?= BASE_URL ?>img/logo_mcp.png" type="image/png">
   <link rel="stylesheet" href="<?= BASE_URL ?>library/bootstrap/css/bootstrap.min.css">
   <link rel="stylesheet" href="<?= BASE_URL ?>library/bootstrap-icons/bootstrap-icons.min.css">
-  <link rel="stylesheet" href="<?= BASE_URL ?>css/app.css?v=11">
+  <link rel="stylesheet" href="<?= BASE_URL ?>css/app.css?v=14">
 </head>
 <body>
 <header class="app-header sticky-top">

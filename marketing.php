@@ -243,7 +243,7 @@ require __DIR__ . '/header.php';
         </div>
       </div>
     </div>
-    <button type="submit" class="btn btn-primary">Simpan &amp; Teruskan ke PPIC</button>
+    <button type="submit" class="btn btn-primary"><?= $edit ? 'Update Data' : 'Simpan &amp; Teruskan ke PPIC' ?></button>
   </form>
 </section>
 

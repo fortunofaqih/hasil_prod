@@ -5,18 +5,23 @@ $user = require_login(['admin', 'manager']);
 
 $pdo = db();
 
-$komplain = $pdo->query("SELECT k.no_komplain, k.no_sj, k.customer, k.jenis, k.status, k.tgl_komplain,
-                         (SELECT COUNT(*) FROM komplain_detail d WHERE d.komplain_header_id=k.id) AS item
+$komplain = $pdo->query("SELECT k.id, k.no_komplain, k.no_sj, k.customer, k.jenis, k.status, k.tgl_komplain
                          FROM komplain_header k ORDER BY k.id DESC")->fetchAll();
-$retur = $pdo->query("SELECT r.no_retur, r.no_sj, r.customer, r.nopol, r.alasan, r.asal_usul, r.status, r.tgl_kembali,
-                      (SELECT COUNT(*) FROM retur_detail d WHERE d.retur_header_id=r.id) AS item
+$retur = $pdo->query("SELECT r.id, r.no_retur, r.no_sj, r.customer, r.nopol, r.alasan, r.alasan_lain, r.asal_usul, r.status, r.tgl_kembali
                       FROM retur_header r ORDER BY r.id DESC")->fetchAll();
-$gudang = $pdo->query("SELECT g.tgl_terima, r.no_retur, r.no_sj, r.customer, g.catatan, g.status,
+$gudang = $pdo->query("SELECT g.id AS gudang_id, r.id AS retur_id, g.tgl_terima, r.no_retur, r.no_sj, r.customer, g.catatan, g.status,
                       (SELECT SUM(d.jumlah) FROM gudang_retur_detail d WHERE d.gudang_retur_header_id=g.id) AS total_jumlah,
                       (SELECT SUM(d.berat_kg) FROM gudang_retur_detail d WHERE d.gudang_retur_header_id=g.id) AS total_berat
                       FROM gudang_retur_header g JOIN retur_header r ON r.id=g.retur_id ORDER BY g.id DESC")->fetchAll();
-$produksi = $pdo->query("SELECT p.tgl_tindakan, k.no_komplain, k.no_sj, k.customer, p.status, p.keterangan
-                         FROM produksi_retur_header p JOIN komplain_header k ON k.id=p.komplain_id ORDER BY p.id DESC")->fetchAll();
+$produksi = $pdo->query("SELECT p.tgl_tindakan, p.komplain_id, p.retur_id,
+                         COALESCE(k.no_komplain, r.no_retur) AS no_komplain,
+                         COALESCE(k.no_sj, r.no_sj) AS no_sj,
+                         COALESCE(k.customer, r.customer) AS customer,
+                         p.status, p.keterangan
+                         FROM produksi_retur_header p
+                         LEFT JOIN komplain_header k ON k.id=p.komplain_id
+                         LEFT JOIN retur_header r ON r.id=p.retur_id
+                         ORDER BY p.id DESC")->fetchAll();
 
 $hitung = function (array $rows): array {
     $open = 0; $close = 0;
@@ -71,11 +76,11 @@ require __DIR__ . '/header.php';
     <div class="tab-pane fade show active" id="tabMarketing">
       <div class="card card-mcp"><div class="card-header">Laporan Marketing &mdash; Komplain Mutu</div><div class="card-body p-0">
         <?php if (!$komplain): ?><div class="empty-state">Belum ada komplain.</div><?php else: ?>
-        <div class="table-responsive-mcp"><table data-scalable data-search-placeholder="Cari data..." class="table table-mcp mb-0" style="min-width:720px">
+        <div class="table-responsive-mcp"><table data-scalable data-search-placeholder="Cari data..." class="table table-mcp mb-0" style="min-width:900px">
           <thead><tr><th>No. Komplain</th><th>No. SJ</th><th>Customer</th><th>Jenis</th><th>Item</th><th>Tgl</th><th>Status</th></tr></thead>
           <tbody><?php foreach ($komplain as $r): ?><tr>
             <td><?= e($r['no_komplain']) ?></td><td><?= e($r['no_sj']) ?></td><td><?= e($r['customer']) ?></td>
-            <td><?= $r['jenis'] === 'retur' ? 'Retur' : 'Komplain saja' ?></td><td><?= (int)$r['item'] ?></td>
+            <td><?= $r['jenis'] === 'retur' ? 'Retur' : 'Komplain saja' ?></td><td class="small"><?= str_replace('; ', '<br>', e(ringkasan_item_komplain((int) $r['id']))) ?></td>
             <td><?= e(format_tanggal($r['tgl_komplain'])) ?></td><td><?= status_tiket($r['status']) ?></td>
           </tr><?php endforeach; ?></tbody></table></div><?php endif; ?>
       </div></div>
@@ -84,12 +89,13 @@ require __DIR__ . '/header.php';
     <div class="tab-pane fade" id="tabSatpam">
       <div class="card card-mcp"><div class="card-header">Laporan Satpam &mdash; Barang Kembalian</div><div class="card-body p-0">
         <?php if (!$retur): ?><div class="empty-state">Belum ada barang kembalian.</div><?php else: ?>
-        <div class="table-responsive-mcp"><table data-scalable data-search-placeholder="Cari data..." class="table table-mcp mb-0" style="min-width:820px">
+        <div class="table-responsive-mcp"><table data-scalable data-search-placeholder="Cari data..." class="table table-mcp mb-0" style="min-width:1000px">
           <thead><tr><th>No. Retur</th><th>No. SJ</th><th>Nopol</th><th>Customer</th><th>Alasan</th><th>Hasil Cek Gudang</th><th>Item</th><th>Status</th></tr></thead>
           <tbody><?php foreach ($retur as $r): ?><tr>
             <td><?= e($r['no_retur']) ?></td><td><?= e($r['no_sj']) ?></td><td><?= e($r['nopol']) ?></td><td><?= e($r['customer']) ?></td>
-            <td><?= alasan_badge($r['alasan']) ?></td><td><?= $r['asal_usul'] ? e(ucfirst($r['asal_usul'])) : '-' ?></td>
-            <td><?= (int)$r['item'] ?></td><td><?= status_tiket($r['status']) ?></td>
+            <td><?= alasan_badge($r['alasan']) ?>
+              <?php if (!empty($r['alasan_lain'])): ?><div class="text-mute small"><?= e($r['alasan_lain']) ?></div><?php endif; ?></td><td><?= $r['asal_usul'] ? e(ucfirst($r['asal_usul'])) : '-' ?></td>
+            <td class="small"><?= str_replace('; ', '<br>', e(ringkasan_item_lengkap((int) $r['id']))) ?></td><td><?= status_tiket($r['status']) ?></td>
           </tr><?php endforeach; ?></tbody></table></div><?php endif; ?>
       </div></div>
     </div>
@@ -97,11 +103,12 @@ require __DIR__ . '/header.php';
     <div class="tab-pane fade" id="tabProduksi">
       <div class="card card-mcp"><div class="card-header">Laporan Admin Produksi &mdash; Tindak Lanjut Retur</div><div class="card-body p-0">
         <?php if (!$produksi): ?><div class="empty-state">Belum ada tindak lanjut produksi.</div><?php else: ?>
-        <div class="table-responsive-mcp"><table data-scalable data-search-placeholder="Cari data..." class="table table-mcp mb-0" style="min-width:760px">
-          <thead><tr><th>Tgl</th><th>No. Komplain</th><th>No. SJ</th><th>Customer</th><th>Keterangan Tindak Lanjut</th><th>Status</th></tr></thead>
+        <div class="table-responsive-mcp"><table data-scalable data-search-placeholder="Cari data..." class="table table-mcp mb-0" style="min-width:960px">
+          <thead><tr><th>Tgl</th><th>No. Komplain</th><th>No. SJ</th><th>Customer</th><th>Item</th><th>Keterangan Tindak Lanjut</th><th>Status</th></tr></thead>
           <tbody><?php foreach ($produksi as $r): ?><tr>
             <td><?= e(format_tanggal($r['tgl_tindakan'])) ?></td><td><?= e($r['no_komplain']) ?></td><td><?= e($r['no_sj']) ?></td>
             <td><?= e($r['customer']) ?></td>
+            <td class="small"><?= str_replace('; ', '<br>', e(!empty($r['retur_id']) ? ringkasan_item_lengkap((int) $r['retur_id']) : ringkasan_item_komplain((int) $r['komplain_id']))) ?></td>
             <td><?= e(mb_strimwidth((string)$r['keterangan'], 0, 100, '...')) ?></td><td><?= status_tiket($r['status']) ?></td>
           </tr><?php endforeach; ?></tbody></table></div><?php endif; ?>
       </div></div>
@@ -110,11 +117,12 @@ require __DIR__ . '/header.php';
     <div class="tab-pane fade" id="tabGudang">
       <div class="card card-mcp"><div class="card-header">Laporan Admin Gudang &mdash; Barang Diterima</div><div class="card-body p-0">
         <?php if (!$gudang): ?><div class="empty-state">Belum ada penerimaan gudang.</div><?php else: ?>
-        <div class="table-responsive-mcp"><table data-scalable data-search-placeholder="Cari data..." class="table table-mcp mb-0" style="min-width:760px">
-          <thead><tr><th>Tgl Terima</th><th>No. Retur</th><th>No. SJ</th><th>Customer</th><th>Jumlah</th><th>Berat (KG)</th><th>Catatan</th><th>Status</th></tr></thead>
+        <div class="table-responsive-mcp"><table data-scalable data-search-placeholder="Cari data..." class="table table-mcp mb-0" style="min-width:960px">
+          <thead><tr><th>Tgl Terima</th><th>No. Retur</th><th>No. SJ</th><th>Customer</th><th>Item</th><th>Berat (KG)</th><th>Catatan</th><th>Status</th></tr></thead>
           <tbody><?php foreach ($gudang as $r): ?><tr>
             <td><?= e(format_tanggal($r['tgl_terima'])) ?></td><td><?= e($r['no_retur']) ?></td><td><?= e($r['no_sj']) ?></td>
-            <td><?= e($r['customer']) ?></td><td><?= e(format_angka($r['total_jumlah'])) ?></td>
+            <td><?= e($r['customer']) ?></td>
+            <td class="small"><?= str_replace('; ', '<br>', e(ringkasan_item_gudang((int) $r['gudang_id'], (int) $r['retur_id']))) ?></td>
             <td><?= e(number_format((float)$r['total_berat'], 2, ',', '.')) ?></td>
             <td><?= e(mb_strimwidth((string)$r['catatan'], 0, 40, '...')) ?></td><td><?= status_tiket($r['status']) ?></td>
           </tr><?php endforeach; ?></tbody></table></div><?php endif; ?>

@@ -13,6 +13,7 @@ $alasanList = [
     'gagal kirim - sisa sales kelilingan',
     'keluhan mutu',
     'titipan',
+    'lainnya',
 ];
 $satuanList = ['roll', 'bal', 'KG', 'lembar'];
 
@@ -30,6 +31,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
     $ketArr = $_POST['keterangan'] ?? [];
     $kgArr = $_POST['jumlah_kg'] ?? [];
     $alasan = post('alasan');
+    $alasanLain = trim((string) post('alasan_lain'));
+    if ($alasan === 'lainnya' && $alasanLain === '') {
+        set_flash('Isi keterangan untuk alasan Lainnya.', 'danger');
+        redirect('barang_kembalian.php?act=form' . ($editId ? '&id=' . $editId : ''));
+    }
+    if ($alasan !== 'lainnya') { $alasanLain = null; }
 
     if (post('nopol') === '' || post('nama_sopir') === '' || post('customer') === ''
         || !in_array($alasan, $alasanList, true) || !is_array($ukuranArr) || count($ukuranArr) === 0) {
@@ -41,18 +48,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
         $pdo->beginTransaction();
         if ($editId > 0) {
             $pdo->prepare('UPDATE retur_header SET no_sj=?, nopol=?, nama_sopir=?, customer=?, tgl_kembali=?,
-                           alasan=?, komplain_id=?, modified_by=?, modified_at=? WHERE id=?')
+                           alasan=?, alasan_lain=?, komplain_id=?, modified_by=?, modified_at=? WHERE id=?')
                 ->execute([$noSj, strtoupper(post('nopol')), post('nama_sopir'), post('customer'), post('tgl_kembali'),
-                    $alasan, (post('komplain_id') ?: null) ?: null, user_id(), date('Y-m-d H:i:s'), $editId]);
+                    $alasan, $alasanLain, (post('komplain_id') ?: null) ?: null, user_id(), date('Y-m-d H:i:s'), $editId]);
             $pdo->prepare('DELETE FROM retur_detail WHERE retur_header_id=?')->execute([$editId]);
             $returId = $editId;
         } else {
             $noRetur = nomor_otomatis('RTR', 'retur_header', 'id');
             $pdo->prepare('INSERT INTO retur_header
-                (no_retur, no_sj, nopol, nama_sopir, customer, tgl_kembali, alasan, status, komplain_id, created_by, modified_by, created_at, modified_at)
-                VALUES (?,?,?,?,?,?,?,\'open\',?,?,?,NOW(),NOW())')
+                (no_retur, no_sj, nopol, nama_sopir, customer, tgl_kembali, alasan, alasan_lain, status, komplain_id, created_by, modified_by, created_at, modified_at)
+                VALUES (?,?,?,?,?,?,?,?,\'open\',?,?,?,NOW(),NOW())')
                 ->execute([$noRetur, $noSj, strtoupper(post('nopol')), post('nama_sopir'), post('customer'),
-                    post('tgl_kembali'), $alasan, (post('komplain_id') ?: null) ?: null, user_id(), user_id()]);
+                    post('tgl_kembali'), $alasan, $alasanLain, (post('komplain_id') ?: null) ?: null, user_id(), user_id()]);
             $returId = (int) $pdo->lastInsertId();
         }
 
@@ -191,6 +198,12 @@ require __DIR__ . '/header.php';
             </div>
           <?php endforeach; ?>
         </div>
+        <div class="mt-3 d-none" id="alasanLainWrap">
+          <label class="form-label">Keterangan Alasan Lainnya <span class="text-danger">*</span></label>
+          <input type="text" class="form-control" name="alasan_lain" id="alasan_lain" maxlength="150"
+                 placeholder="Contoh: titipan customer yang tidak tercantum" value="<?= e($data['alasan_lain'] ?? '') ?>">
+          <div class="field-hint">Isi alasan secara manual bila memilih <strong>Lainnya</strong>.</div>
+        </div>
         <div class="mt-3">
           <label class="form-label">Kaitkan Komplain Retur Marketing (khusus Keluhan Mutu)</label>
           <select class="form-select" name="komplain_id" id="komplain_id">
@@ -239,7 +252,7 @@ require __DIR__ . '/header.php';
         <button type="button" class="btn btn-sm btn-outline-primary" id="tambahItem">+ Tambah Item</button>
       </div>
     </div>
-    <button type="submit" class="btn btn-primary">Simpan &amp; Kirim ke Gudang</button>
+    <button type="submit" class="btn btn-primary"><?= $edit ? 'Update Data' : 'Simpan &amp; Kirim ke Gudang' ?></button>
   </form>
 </section>
 <?php else: ?>
@@ -291,7 +304,9 @@ require __DIR__ . '/header.php';
             <tr>
               <td><?= e($r['no_retur']) ?></td><td><?= e($r['no_sj']) ?></td><td><?= e($r['nopol']) ?></td>
               <td><?= e($r['nama_sopir']) ?></td><td><?= e($r['customer']) ?></td>
-              <td><?= alasan_badge($r['alasan']) ?></td>
+              <td><?= alasan_badge($r['alasan']) ?>
+                <?php if (!empty($r['alasan_lain'])): ?><div class="text-mute small"><?= e($r['alasan_lain']) ?></div><?php endif; ?>
+              </td>
               <td class="small">
                 <?php if ($r['marketing_confirm'] === 'yes'): ?>
                   <span class="badge bg-success text-white">confirm by <?= e(user_username($r['marketing_confirm_by'])) ?></span>

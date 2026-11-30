@@ -200,6 +200,22 @@ function form_readonly_attr($status): string
     return status_is_open($status ?? '') ? '' : ' data-readonly';
 }
 
+/** Nama user tampilan laporan: "User A - Marketing" -> "A - Marketing". */
+function user_nama($userId): string
+{
+    $id = (int) $userId;
+    if ($id <= 0) { return '-'; }
+    static $cache = [];
+    if (!array_key_exists($id, $cache)) {
+        $stmt = db()->prepare('SELECT nama FROM users WHERE id=? LIMIT 1');
+        $stmt->execute([$id]);
+        $cache[$id] = $stmt->fetchColumn();
+    }
+    $nama = (string) ($cache[$id] ?? '');
+    if ($nama === '') { return '-'; }
+    return preg_replace('/^User\s+/i', '', $nama) ?: $nama;
+}
+
 /** Username singkat untuk badge konfirmasi (tanpa nama panjang/email). */
 function user_username($userId): string
 {
@@ -212,6 +228,21 @@ function user_username($userId): string
         $cache[$id] = $stmt->fetchColumn();
     }
     return $cache[$id] ? (string) $cache[$id] : '-';
+}
+
+/** Retur including keluhan mutu (dari satpam maupun komplain marketing). */
+function retur_keluhan_mutu(array $retur, ?string $jenisKomplain = null): bool
+{
+    if (strtolower((string) ($retur['alasan'] ?? '')) === 'keluhan mutu') { return true; }
+    return $jenisKomplain !== null && $jenisKomplain === 'retur';
+}
+
+/** Teks alasan: pakai isian bebas bila alasan = lainnya. */
+function alasan_teks($alasan, $lain): string
+{
+    $l = trim((string) $lain);
+    if (strtolower((string) $alasan) === 'lainnya' && $l !== '') { return $l; }
+    return ucfirst((string) $alasan);
 }
 
 /** Kartu audit created_by / modified_by / created_at / modified_at. */
@@ -247,6 +278,7 @@ function alasan_badge(string $alasan): string
         'gagal kirim - sisa sales kelilingan' => ['Gagal Kirim - Sisa Sales', 'bg-warning text-dark'],
         'keluhan mutu' => ['Keluhan Mutu', 'bg-info text-dark'],
         'titipan' => ['Titipan', 'bg-primary'],
+        'lainnya' => ['Lainnya', 'bg-dark'],
     ];
     [$label, $class] = $map[$alasan] ?? [$alasan, 'bg-light text-dark'];
     return '<span class="badge ' . $class . '">' . e($label) . '</span>';
@@ -278,6 +310,51 @@ function nomor_otomatis(string $prefix, string $tabel, string $kolom): string
 {
     $last = db()->query("SELECT MAX(id) FROM $tabel")->fetchColumn();
     return $prefix . '-' . date('ymd') . '-' . str_pad((string) ((int) $last + 1), 4, '0', STR_PAD_LEFT);
+}
+
+/** Ringkasan tiap baris detail komplain: "Ukuran — 2 roll". */
+function ringkasan_item_komplain(int $komplainHeaderId): string
+{
+    $stmt = db()->prepare('SELECT ukuran, jumlah, satuan FROM komplain_detail WHERE komplain_header_id=? ORDER BY id');
+    $stmt->execute([$komplainHeaderId]);
+    $bagian = [];
+    foreach ($stmt->fetchAll() as $r) {
+        $ukuran = trim((string) $r['ukuran']);
+        $jumlah = format_angka($r['jumlah']);
+        $satuan = trim((string) $r['satuan']);
+        $bagian[] = ($ukuran !== '' ? $ukuran : '-') . ' — ' . $jumlah . ' ' . $satuan;
+    }
+    return $bagian ? implode('; ', $bagian) : '-';
+}
+
+/** Ringkasan item yang dicatat gudang; jatuh ke detail retur bila belum ada. */
+function ringkasan_item_gudang(int $gudangHeaderId, int $returId): string
+{
+    $stmt = db()->prepare('SELECT ukuran, jumlah, satuan FROM gudang_retur_detail WHERE gudang_retur_header_id=? ORDER BY id');
+    $stmt->execute([$gudangHeaderId]);
+    $baris = $stmt->fetchAll();
+    if (!$baris) { return ringkasan_item_lengkap($returId); }
+    $bagian = [];
+    foreach ($baris as $r) {
+        $ukuran = trim((string) $r['ukuran']);
+        $bagian[] = ($ukuran !== '' ? $ukuran : '-') . ' — ' . format_angka($r['jumlah']) . ' ' . trim((string) $r['satuan']);
+    }
+    return implode('; ', $bagian);
+}
+
+/** Ringkasan tiap baris detail retur: "Ukuran — 2 roll". */
+function ringkasan_item_lengkap(int $returHeaderId): string
+{
+    $stmt = db()->prepare('SELECT ukuran, jumlah, satuan FROM retur_detail WHERE retur_header_id=? ORDER BY id');
+    $stmt->execute([$returHeaderId]);
+    $bagian = [];
+    foreach ($stmt->fetchAll() as $r) {
+        $ukuran = trim((string) $r['ukuran']);
+        $jumlah = format_angka($r['jumlah']);
+        $satuan = trim((string) $r['satuan']);
+        $bagian[] = ($ukuran !== '' ? $ukuran : '-') . ' — ' . $jumlah . ' ' . $satuan;
+    }
+    return $bagian ? implode('; ', $bagian) : '-';
 }
 
 /** Ringkasan item: "1 Roll" atau "2 Roll, 5 KG" (di-group per satuan). */

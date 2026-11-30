@@ -313,7 +313,7 @@ INSERT INTO menus (id, menu_key, nama, route, icon, urut, is_active, created_at)
  (2, 'marketing', 'Input DO',    'marketing.php', 'bi-file-earmark-plus', 2, 1, NOW()),
  (3, 'ppic',      'Produksi',    'ppic.php',      'bi-gear', 3, 1, NOW()),
  (4, 'qc',        'Quality Control', 'qc.php',    'bi-check-circle', 4, 1, NOW()),
- (5, 'gudang',    'Gudang',      'gudang.php',    'bi-box-seam', 5, 1, NOW()),
+ (5, 'gudang',    'Ambil Gudang', 'gudang.php',    'bi-box-seam', 5, 1, NOW()),
  (6, 'manager',   'Manager',     'manager.php',   'bi-clipboard-check', 6, 1, NOW()),
  (7, 'admin',     'Administrasi','admin.php',     'bi-shield-lock', 7, 1, NOW());
 
@@ -361,6 +361,9 @@ CREATE TABLE IF NOT EXISTS komplain_header (
   no_sj             VARCHAR(50) NOT NULL,
   customer          VARCHAR(150) NOT NULL,
   tgl_komplain      DATE NOT NULL,
+  kategori          VARCHAR(30) NULL,
+  tgl_kirim         DATE NULL,
+  no_mcp            VARCHAR(50) NULL,
   jenis             ENUM('komplain_saja','retur') NOT NULL DEFAULT 'komplain_saja',
   status            ENUM('open','closed') NOT NULL DEFAULT 'open',
   bukti_keluhan     VARCHAR(255) NULL,
@@ -398,7 +401,8 @@ CREATE TABLE IF NOT EXISTS retur_header (
   nama_sopir        VARCHAR(100) NOT NULL,
   customer          VARCHAR(150) NOT NULL,
   tgl_kembali       DATE NOT NULL,
-  alasan            ENUM('belum terverifikasi','gagal kirim - customer tutup','gagal kirim - sisa sales kelilingan','keluhan mutu','titipan') NOT NULL,
+  alasan            ENUM('belum terverifikasi','gagal kirim - customer tutup','gagal kirim - sisa sales kelilingan','keluhan mutu','titipan','lainnya') NOT NULL,
+  alasan_lain       VARCHAR(150) NULL,
   status            ENUM('open','closed') NOT NULL DEFAULT 'open',
   marketing_confirm ENUM('yes','no') NULL,
   marketing_confirm_by INT UNSIGNED NULL,
@@ -409,6 +413,8 @@ CREATE TABLE IF NOT EXISTS retur_header (
   keterangan_produksi TEXT NULL,
   produksi_selesai_by INT UNSIGNED NULL,
   produksi_selesai_at DATETIME NULL,
+  diteruskan_produksi_by INT UNSIGNED NULL,
+  diteruskan_produksi_at DATETIME NULL,
   created_by        INT UNSIGNED NULL,
   modified_by       INT UNSIGNED NULL,
   created_at        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -468,9 +474,24 @@ CREATE TABLE IF NOT EXISTS gudang_retur_detail (
 -- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS produksi_retur_header (
   id                INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  komplain_id       INT UNSIGNED NOT NULL,
+  retur_id          INT UNSIGNED NULL,
+  tgl_produksi      DATE NULL,
+  shift             VARCHAR(5) NULL,
+  no_mesin          VARCHAR(50) NULL,
+  nama_operator     VARCHAR(100) NULL,
+  nama_mandor       VARCHAR(100) NULL,
+  nama_kabag        VARCHAR(100) NULL,
+  nama_qc           VARCHAR(100) NULL,
+  bruto             DECIMAL(12,2) NULL,
+  bobin             DECIMAL(12,2) NULL,
+  netto             DECIMAL(12,2) NULL,
+  komplain_id       INT UNSIGNED NULL,
   tgl_tindakan      DATE NOT NULL,
   keterangan        TEXT NULL,
+  jenis_selesai     ENUM('revisi','afal','masuk stok','other') NULL,
+  jenis_selesai_lain VARCHAR(100) NULL,
+  bon_no            VARCHAR(50) NULL,
+  bon_at            DATETIME NULL,
   keputusan         ENUM('selesai','reject') NULL DEFAULT NULL, -- tidak dipilih di UI; keputusan ditulis di keterangan
   status            ENUM('open','closed') NOT NULL DEFAULT 'open',
   created_by        INT UNSIGNED NULL,
@@ -487,6 +508,7 @@ CREATE TABLE IF NOT EXISTS produksi_retur_detail (
   jumlah            DECIMAL(14,2) NOT NULL,
   satuan            VARCHAR(20) NOT NULL,
   tindakan          TEXT NULL,
+  penyebab_retur    TEXT NULL,
   created_by        INT UNSIGNED NULL,
   modified_by       INT UNSIGNED NULL,
   created_at        DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -507,20 +529,77 @@ INSERT IGNORE INTO menus (id, menu_key, nama, route, icon, urut, is_active, crea
  (10, 'produksi_retur', 'Retur Produksi', 'produksi_retur.php', 'bi-tools', 10, 1, NOW()),
  (11, 'gudang_retur', 'Retur Gudang', 'gudang_retur.php', 'bi-box-seam', 11, 1, NOW()),
  (12, 'laporan_retur', 'Laporan Retur', 'laporan_retur.php', 'bi-bar-chart', 12, 1, NOW()),
- (13, 'laporan_satpam', 'Laporan Satpam', 'laporan_satpam.php', 'bi-printer', 13, 1, NOW());
+ (13, 'laporan_satpam', 'Laporan Satpam', 'laporan_satpam.php', 'bi-printer', 13, 1, NOW()),
+ (14, 'laporan_marketing', 'Cetak Laporan', 'laporan_marketing.php', 'bi-printer', 14, 1, NOW()),
+ (15, 'laporan_gudang', 'Cetak Lap. Retur', 'laporan_gudang.php', 'bi-printer', 15, 1, NOW()),
+ (16, 'laporan_produksi', 'Cetak Lap. Produksi', 'laporan_produksi.php', 'bi-printer', 16, 1, NOW());
 
 INSERT IGNORE INTO role_menus (role, menu_id, is_active, created_at)
-SELECT 'admin', id, 1, NOW() FROM menus WHERE id BETWEEN 8 AND 13;
+SELECT 'admin', id, 1, NOW() FROM menus WHERE id BETWEEN 8 AND 16;
 INSERT IGNORE INTO role_menus (role, menu_id, is_active, created_at) VALUES
  ('satpam', 1, 1, NOW()),
  ('satpam', 8, 1, NOW()),
  ('satpam', 13, 1, NOW()),
  ('marketing', 9, 1, NOW()),
+ ('marketing', 14, 1, NOW()),
  ('produksi', 1, 1, NOW()),
  ('produksi', 10, 1, NOW()),
+ ('produksi', 16, 1, NOW()),
  ('gudang', 11, 1, NOW()),
+ ('gudang', 15, 1, NOW()),
  ('manager', 12, 1, NOW());
 
 -- Keputusan kini opsional; penjelasan ditulis manual di Keterangan Penyelesaian.
 ALTER TABLE produksi_retur_header MODIFY keputusan ENUM('selesai','reject') NULL DEFAULT NULL;
 
+-- ============================================================
+-- TINDAKAN PRODUKSI UNTUK KOMPLAIN TANPA RETUR
+-- ============================================================
+CREATE TABLE IF NOT EXISTS komplain_tindakan_header (
+  id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  komplain_id   INT UNSIGNED NOT NULL,
+  tgl_tindakan  DATE NOT NULL,
+  status        ENUM('open','closed') NOT NULL DEFAULT 'open',
+  created_by    INT UNSIGNED NULL,
+  modified_by   INT UNSIGNED NULL,
+  created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  modified_at   DATETIME NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_kth_komplain FOREIGN KEY (komplain_id) REFERENCES komplain_header(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS komplain_tindakan_detail (
+  id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  komplain_tindakan_header_id INT UNSIGNED NOT NULL,
+  tindakan      TEXT NULL,
+  created_by    INT UNSIGNED NULL,
+  modified_by   INT UNSIGNED NULL,
+  created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  modified_at   DATETIME NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_ktd_header FOREIGN KEY (komplain_tindakan_header_id) REFERENCES komplain_tindakan_header(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ============================================================
+-- TINDAKAN GUDANG UNTUK BARANG KEMBALIAN TANPA KOMPLAIN
+-- ============================================================
+CREATE TABLE IF NOT EXISTS retur_tindakan_header (
+  id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  retur_id      INT UNSIGNED NOT NULL,
+  tgl_tindakan  DATE NOT NULL,
+  status        ENUM('open','closed') NOT NULL DEFAULT 'open',
+  created_by    INT UNSIGNED NULL,
+  modified_by   INT UNSIGNED NULL,
+  created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  modified_at   DATETIME NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_rth_retur FOREIGN KEY (retur_id) REFERENCES retur_header(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS retur_tindakan_detail (
+  id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  retur_tindakan_header_id INT UNSIGNED NOT NULL,
+  tindakan      TEXT NULL,
+  created_by    INT UNSIGNED NULL,
+  modified_by   INT UNSIGNED NULL,
+  created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  modified_at   DATETIME NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_rtd_header FOREIGN KEY (retur_tindakan_header_id) REFERENCES retur_tindakan_header(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
