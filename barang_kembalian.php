@@ -22,7 +22,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
     $editId = (int) post('id');
     $cekSt = $pdo->prepare('SELECT status FROM retur_header WHERE id=?');
     $cekSt->execute([$editId]);
-    tolak_jika_closed($cekSt->fetchColumn(), 'barang_kembalian.php?act=form&id=' . $editId . '');
+    tolak_jika_closed($cekSt->fetchColumn(), 'barang_kembalian.php?act=form&id=' . $editId . '', 'retur_header', $editId);
+    $jamMasuk = trim((string) post('jam_masuk_mobil'));
+    if (!preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D', $jamMasuk)) {
+        set_flash('Jam Masuk Mobil wajib diisi dengan format jam yang valid.', 'danger');
+        redirect('barang_kembalian.php?act=form' . ($editId ? '&id=' . $editId : '') . (!$editId && (int) post('komplain_id') > 0 ? '&komplain=' . (int) post('komplain_id') : ''));
+    }
     $noSj = strtoupper(post('no_sj'));
     if ($noSj === '') { $noSj = '-'; }
     $ukuranArr = $_POST['ukuran'] ?? [];
@@ -47,19 +52,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
     try {
         $pdo->beginTransaction();
         if ($editId > 0) {
-            $pdo->prepare('UPDATE retur_header SET no_sj=?, nopol=?, nama_sopir=?, customer=?, tgl_kembali=?,
+            $pdo->prepare('UPDATE retur_header SET no_sj=?, nopol=?, nama_sopir=?, customer=?, tgl_kembali=?, jam_masuk_mobil=?,
                            alasan=?, alasan_lain=?, komplain_id=?, modified_by=?, modified_at=? WHERE id=?')
-                ->execute([$noSj, strtoupper(post('nopol')), post('nama_sopir'), post('customer'), post('tgl_kembali'),
+                ->execute([$noSj, strtoupper(post('nopol')), post('nama_sopir'), post('customer'), post('tgl_kembali'), $jamMasuk,
                     $alasan, $alasanLain, (post('komplain_id') ?: null) ?: null, user_id(), date('Y-m-d H:i:s'), $editId]);
             $pdo->prepare('DELETE FROM retur_detail WHERE retur_header_id=?')->execute([$editId]);
             $returId = $editId;
         } else {
             $noRetur = nomor_otomatis('RTR', 'retur_header', 'id');
             $pdo->prepare('INSERT INTO retur_header
-                (no_retur, no_sj, nopol, nama_sopir, customer, tgl_kembali, alasan, alasan_lain, status, komplain_id, created_by, modified_by, created_at, modified_at)
-                VALUES (?,?,?,?,?,?,?,?,\'open\',?,?,?,NOW(),NOW())')
+                (no_retur, no_sj, nopol, nama_sopir, customer, tgl_kembali, jam_masuk_mobil, alasan, alasan_lain, status, komplain_id, created_by, modified_by, created_at, modified_at)
+                VALUES (?,?,?,?,?,?,?,?,?,\'open\',?,?,?,NOW(),NOW())')
                 ->execute([$noRetur, $noSj, strtoupper(post('nopol')), post('nama_sopir'), post('customer'),
-                    post('tgl_kembali'), $alasan, $alasanLain, (post('komplain_id') ?: null) ?: null, user_id(), user_id()]);
+                    post('tgl_kembali'), $jamMasuk, $alasan, $alasanLain, (post('komplain_id') ?: null) ?: null, user_id(), user_id()]);
             $returId = (int) $pdo->lastInsertId();
         }
 
@@ -160,7 +165,8 @@ require __DIR__ . '/header.php';
   <?php elseif (($data['marketing_confirm'] ?? '') === 'no'): ?>
     <div class="alert alert-danger small">Ditolak marketing oleh <?= user_label($data['marketing_confirm_by'] ?? null) ?>.</div>
   <?php endif; ?>
-    <form method="post" action=""<?= form_readonly_attr($data['status'] ?? '') ?>>
+    <form method="post" action=""<?= form_readonly_attr($data['status'] ?? '', 'retur_header', (int) ($data['id'] ?? 0)) ?>>
+  <?php if (!status_is_open($data['status'] ?? '')): ?><div class="p-3 pb-0"><?= tombol_request_edit('barang_kembalian.php', 'retur_header', (int) $data['id'], 'barang_kembalian.php?act=form&id=' . (int) $data['id']) ?></div><?php endif; ?>
     <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
     <input type="hidden" name="action" value="save">
     <input type="hidden" name="id" value="<?= $edit ? (int)$edit['id'] : 0 ?>">
@@ -180,6 +186,8 @@ require __DIR__ . '/header.php';
             <input class="form-control" name="customer" required value="<?= e($data['customer'] ?? '') ?>"></div>
           <div class="col-12 col-md-6"><label class="form-label">Tanggal Kembali</label>
             <input type="date" class="form-control" name="tgl_kembali" value="<?= e($data['tgl_kembali'] ?? date('Y-m-d')) ?>"></div>
+          <div class="col-12 col-md-6"><label class="form-label" for="jam_masuk_mobil">Jam Masuk Mobil <span class="text-danger">*</span></label>
+            <input type="time" class="form-control" id="jam_masuk_mobil" name="jam_masuk_mobil" required step="60" value="<?= e(substr((string) ($data['jam_masuk_mobil'] ?? ''), 0, 5)) ?>"></div>
         </div>
       </div>
     </div>

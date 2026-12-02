@@ -16,7 +16,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
     $doId = (int) post('do_id');
     $cekSt = $pdo->prepare('SELECT status FROM do_header WHERE id=?');
     $cekSt->execute([$doId]);
-    tolak_jika_closed($cekSt->fetchColumn(), 'ppic.php?act=form&id=' . $doId . '');
+    tolak_jika_closed($cekSt->fetchColumn(), 'ppic.php?act=form&id=' . $doId . '', 'produksi_header', $doId);
     $jenis = in_array(post('jenis_proses'), ['roll', 'potong'], true) ? post('jenis_proses') : 'roll';
     $catatan = post('catatan');
     $tglOrder = post('tgl_order');
@@ -124,7 +124,8 @@ require __DIR__ . '/header.php';
   </div>
   <?= audit_card($do ?: null, 'Audit Data DO (Marketing)') ?>
   <?= audit_card($produksi ?: null, 'Audit Data Produksi') ?>
-  <form method="post" action=""<?= form_readonly_attr($do['status'] ?? '') ?>>
+  <form method="post" action=""<?= form_readonly_attr($do['status'] ?? '', 'produksi_header', (int) ($do['id'] ?? 0)) ?>>
+  <?php if (!status_is_open($do['status'] ?? '')): ?><div class="p-3 pb-0"><?= tombol_request_edit('ppic.php', 'produksi_header', (int) $do['id'], 'ppic.php?act=form&id=' . (int) $do['id']) ?></div><?php endif; ?>
     <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
     <input type="hidden" name="action" value="save">
     <input type="hidden" name="do_id" value="<?= (int)$do['id'] ?>">

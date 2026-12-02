@@ -191,10 +191,11 @@ INSERT IGNORE INTO menus (id, menu_key, nama, route, icon, urut, is_active, crea
  (13, 'laporan_satpam', 'Laporan Satpam', 'laporan_satpam.php', 'bi-printer', 13, 1, NOW()),
  (14, 'laporan_marketing', 'Cetak Laporan', 'laporan_marketing.php', 'bi-printer', 14, 1, NOW()),
  (15, 'laporan_gudang', 'Cetak Lap. Retur', 'laporan_gudang.php', 'bi-printer', 15, 1, NOW()),
- (16, 'laporan_produksi', 'Cetak Lap. Produksi', 'laporan_produksi.php', 'bi-printer', 16, 1, NOW());
+ (16, 'laporan_produksi', 'Cetak Lap. Produksi', 'laporan_produksi.php', 'bi-printer', 17, 1, NOW()),
+ (17, 'akses', 'Akses', 'akses.php', 'bi-unlock-keyhole', 13, 1, NOW());
 
 INSERT IGNORE INTO role_menus (role, menu_id, is_active, created_at)
-SELECT 'admin', id, 1, NOW() FROM menus WHERE id BETWEEN 8 AND 16;
+SELECT 'admin', id, 1, NOW() FROM menus WHERE id BETWEEN 8 AND 17;
 INSERT IGNORE INTO role_menus (role, menu_id, is_active, created_at) VALUES
  ('satpam', 1, 1, NOW()),
  ('satpam', 8, 1, NOW()),
@@ -312,4 +313,54 @@ CREATE TABLE IF NOT EXISTS retur_tindakan_detail (
   created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   modified_at   DATETIME NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
   CONSTRAINT fk_rtd_header FOREIGN KEY (retur_tindakan_header_id) REFERENCES retur_tindakan_header(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Menu Akses untuk manager.
+INSERT IGNORE INTO role_menus (role, menu_id, is_active, created_at) VALUES ('manager', 17, 1, NOW());
+
+-- Ubah nama menu manager.
+UPDATE menus SET nama='Verifikasi Ambil Barang' WHERE id=6;
+
+-- ============================================================
+-- REQUEST EDIT & AKSES EDIT
+-- ============================================================
+CREATE TABLE IF NOT EXISTS request_edit_header (
+  id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  requester_id  INT UNSIGNED NOT NULL,
+  nama          VARCHAR(100) NOT NULL,
+  role          VARCHAR(30) NOT NULL,
+  portal        VARCHAR(100) NOT NULL,
+  target_table  VARCHAR(60) NOT NULL,
+  target_id     INT UNSIGNED NOT NULL,
+  status        ENUM('pending','approved','rejected') NOT NULL DEFAULT 'pending',
+  created_by    INT UNSIGNED NULL,
+  modified_by   INT UNSIGNED NULL,
+  created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  modified_at   DATETIME NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_target (target_table, target_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS request_edit_detail (
+  id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  request_edit_header_id INT UNSIGNED NOT NULL,
+  alasan        TEXT NOT NULL,
+  created_by    INT UNSIGNED NULL,
+  modified_by   INT UNSIGNED NULL,
+  created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  modified_at   DATETIME NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_red_header FOREIGN KEY (request_edit_header_id) REFERENCES request_edit_header(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS akses_edit (
+  id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  request_edit_header_id INT UNSIGNED NULL,
+  target_table  VARCHAR(60) NOT NULL,
+  target_id     INT UNSIGNED NOT NULL,
+  opened_by     INT UNSIGNED NULL,
+  is_active     TINYINT(1) NOT NULL DEFAULT 1,
+  created_by    INT UNSIGNED NULL,
+  modified_by   INT UNSIGNED NULL,
+  created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  modified_at   DATETIME NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_akses (target_table, target_id, is_active)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

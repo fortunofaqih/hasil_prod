@@ -17,7 +17,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
     $editId = (int) post('id');
     $cekSt = $pdo->prepare('SELECT status FROM do_header WHERE id=?');
     $cekSt->execute([$editId]);
-    tolak_jika_closed($cekSt->fetchColumn(), 'marketing.php?act=form&id=' . $editId . '');
+    tolak_jika_closed($cekSt->fetchColumn(), 'marketing.php?act=form&id=' . $editId . '', 'do_header', $editId);
     $data = [
         'no_do'     => strtoupper(post('no_do')),
         'no_spk'    => strtoupper(post('no_spk')),
@@ -123,7 +123,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'delete') {
     $stmt->execute([$hapusId]);
     $target = $stmt->fetch();
 
-    tolak_jika_closed($target['status'] ?? '', 'marketing.php');
+    tolak_jika_closed($target['status'] ?? '', 'marketing.php', 'do_header', $hapusId);
 
     if (!$target || (($target['created_by'] != user_id()) && ($user['role'] !== 'admin'))) {
         set_flash('DO tidak ditemukan atau Anda tidak berhak menghapusnya.', 'danger');
@@ -175,7 +175,8 @@ require __DIR__ . '/header.php';
     <a class="btn btn-outline-secondary" href="<?= BASE_URL ?>marketing.php">&larr; Kembali</a>
   </div>
   <?= audit_card($edit ?: null, 'Audit Data DO') ?>
-  <form method="post" enctype="multipart/form-data" action=""<?= form_readonly_attr($edit['status'] ?? '') ?>>
+  <form method="post" enctype="multipart/form-data" action=""<?= form_readonly_attr($edit['status'] ?? '', 'do_header', (int) ($edit['id'] ?? 0)) ?>>
+  <?php if (!status_is_open($edit['status'] ?? '')): ?><div class="p-3 pb-0"><?= tombol_request_edit('marketing.php', 'do_header', (int) $edit['id'], 'marketing.php?act=form&id=' . (int) $edit['id']) ?></div><?php endif; ?>
     <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
     <input type="hidden" name="action" value="save">
     <input type="hidden" name="id" value="<?= $edit ? (int)$edit['id'] : 0 ?>">

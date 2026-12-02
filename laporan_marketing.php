@@ -18,9 +18,11 @@ $stmtRetur = $pdo->prepare("SELECT k.*,
 $stmtRetur->execute([$dari, $sampai]);
 $rowsRetur = $stmtRetur->fetchAll();
 
-$stmtSaja = $pdo->prepare("SELECT * FROM komplain_header
-    WHERE jenis='komplain_saja' AND tgl_komplain BETWEEN ? AND ?
-    ORDER BY tgl_komplain ASC, id ASC");
+$stmtSaja = $pdo->prepare("SELECT k.*,
+    (SELECT d.tindakan FROM komplain_tindakan_header h JOIN komplain_tindakan_detail d ON d.komplain_tindakan_header_id=h.id WHERE h.komplain_id=k.id ORDER BY h.id DESC LIMIT 1) AS tindakan_produksi
+    FROM komplain_header k
+    WHERE k.jenis='komplain_saja' AND k.tgl_komplain BETWEEN ? AND ?
+    ORDER BY k.tgl_komplain ASC, k.id ASC");
 $stmtSaja->execute([$dari, $sampai]);
 $rowsSaja = $stmtSaja->fetchAll();
 
@@ -40,7 +42,8 @@ require __DIR__ . '/header.php';
   .laporan-kop h1 { font-size: 18pt; margin: 0; }
   .laporan-kop .sub { font-size: 10pt; }
   .laporan-tabel { width: 100%; min-width: 1500px; border-collapse: collapse; }
-  .laporan-tabel th, .laporan-tabel td { border: 1px solid #333; padding: 4px 5px; vertical-align: top; font-size: 12pt; word-break: break-word; }
+  .laporan-tabel { table-layout: fixed; }
+  .laporan-tabel th, .laporan-tabel td { border: 1px solid #333; padding: 4px 5px; vertical-align: top; font-size: 11pt; white-space: normal; overflow-wrap: anywhere; word-break: break-word; hyphens: auto; }
   .laporan-tabel thead th { background: #e9ecef; font-weight: 700; }
   .laporan-ringkas { margin-top: 10px; font-size: 10pt; }
   @media print {
@@ -49,18 +52,17 @@ require __DIR__ . '/header.php';
     .laporan-tabel { table-layout: fixed !important; width: 100% !important; min-width: 0 !important; }
     .laporan-tabel th, .laporan-tabel td {
       white-space: normal !important;
-      overflow-wrap: break-word !important;
+      overflow-wrap: anywhere !important;
       word-break: break-word !important;
-      hyphens: manual;
+      hyphens: auto;
       padding: 3px 4px !important;
     }
     .app-header, .app-footer, .no-print, .page-heading { display: none !important; }
     .card, .card-mcp { border: 0 !important; box-shadow: none !important; margin: 0 !important; }
     .card-body, .card-header { padding: 0 !important; border: 0 !important; background: #fff !important; }
-    .laporan-tabel thead th { font-size: 10pt !important; }
-    .laporan-tabel .user-cell { white-space: nowrap !important; }
+    .laporan-tabel .user-cell { white-space: normal !important; }
     .laporan-tabel thead { display: table-header-group; }
-    .laporan-tabel thead th { font-size: 12pt !important; }
+    .laporan-tabel thead th { font-size: 11pt !important; }
     .laporan-tabel .tgl-cell, .laporan-tabel th:first-child { white-space: nowrap !important; }
     .laporan-tabel tr { break-inside: avoid; page-break-inside: avoid; }
     .laporan-kop { margin-bottom: 8px; }
@@ -139,16 +141,17 @@ require __DIR__ . '/header.php';
                       <th style="width:4%">No</th>
                       <th style="width:6%">No SJ</th>
                       <th style="width:8%">Customer</th>
-                      <th style="width:8%">No. MCP</th>
-                      <th style="width:8%">Tgl Kirim</th>
-                      <th style="width:9%">Kategori</th>
-                      <th style="width:9%">Tgl Komplain</th>
-                      <th style="width:8%">Item</th>
-                      <th style="width:6%">Jml Retur</th>
-                      <th style="width:7%">Jml (KG)</th>
-                      <th style="width:8%">Remark</th>
-                      <th style="width:9%">Ket. Penyelesaian</th>
-                      <th style="width:10%">User</th>
+                      <th style="width:7%">No. MCP</th>
+                      <th style="width:7%">Tgl Kirim</th>
+                      <th style="width:8%">Kategori</th>
+                      <th style="width:8%">Tgl Komplain</th>
+                      <th style="width:10%">Item</th>
+                      <th style="width:5%">Jml Retur</th>
+                      <th style="width:5%">Jml (KG)</th>
+                      <th style="width:10%">Remark</th>
+                      <th style="width:8%">Jenis Komplain</th>
+                      <?php if (!$tab['produksi']): ?><th style="width:9%">Tindakan Produksi</th><?php endif; ?>
+                      <th style="width:5%">User</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -170,7 +173,10 @@ require __DIR__ . '/header.php';
                           <td><?= e(format_angka($d['jumlah_kg'] ?? 0)) ?> KG</td>
                           <td><?= e($d['keterangan']) ?></td>
                           <?php if ($i === 0): ?>
-                            <td rowspan="<?= count($det) ?>"><?= e(($tab['produksi'] ? ($r['keterangan_produksi'] ?? '') : ($r['keterangan_selesai'] ?? '')) ?: '-') ?></td>
+                            <td rowspan="<?= count($det) ?>"><?= e($tab['produksi'] ? 'Komplain + Retur' : 'Komplain Saja') ?></td>
+                            <?php if (!$tab['produksi']): ?>
+                              <td rowspan="<?= count($det) ?>"><?= e($r['tindakan_produksi'] ?? '-') ?></td>
+                            <?php endif; ?>
                             <td class="user-cell" rowspan="<?= count($det) ?>"><?= e(user_nama($r['created_by'])) ?></td>
                           <?php endif; ?>
                         </tr>

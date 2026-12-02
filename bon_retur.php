@@ -25,8 +25,20 @@ $det = $pdo->prepare('SELECT ukuran, jumlah, satuan, tindakan, penyebab_retur FR
 $det->execute([$id]);
 $items = $det->fetchAll();
 
-$totalJumlah = 0.0; $satuanTotal = '-';
-foreach ($items as $d) { $totalJumlah += (float) $d['jumlah']; $satuanTotal = $d['satuan']; }
+$q = $pdo->prepare('SELECT * FROM produksi_retur_shift WHERE produksi_retur_header_id=? ORDER BY urut,id');
+$q->execute([$id]);
+$shifts = $q->fetchAll() ?: [$bon]; // kompatibilitas transaksi lama
+$totals = ['bruto'=>0, 'bobin'=>0, 'netto'=>0];
+foreach ($shifts as $s) {
+    foreach ($totals as $key => $v) { $totals[$key] += (float) $s[$key]; }
+}
+$jumlahPerSatuan = [];
+foreach ($items as $d) {
+    $satuan = strtoupper(trim((string) $d['satuan']));
+    $jumlahPerSatuan[$satuan] = ($jumlahPerSatuan[$satuan] ?? 0) + (float) $d['jumlah'];
+}
+$totalLabel = [];
+foreach ($jumlahPerSatuan as $satuan => $jumlah) { $totalLabel[] = format_angka($jumlah).' '.$satuan; }
 
 $jenisSelesai = strtolower((string) ($bon['jenis_selesai'] ?? ''));
 $judul = match ($jenisSelesai) {
@@ -58,7 +70,7 @@ require __DIR__ . '/header.php';
   .bon-info { display: flex; justify-content: space-between; gap: 20px; margin: 18px 0 12px; font-size: 10pt; }
   .bon-info p { margin: 2px 0; }
   .bon-tabel { width: 100%; border-collapse: collapse; font-size: 10pt; }
-  .bon-tabel th, .bon-tabel td { border: 1px solid #000; padding: 6px 8px; vertical-align: top; }
+  .bon-tabel th, .bon-tabel td { border: 1px solid #000; padding: 6px 8px; vertical-align: top; overflow-wrap: anywhere; }
   .bon-tabel th { text-align: center; font-weight: 700; }
   .bon-total { font-weight: 700; }
   .bon-ttd { display: flex; justify-content: space-around; margin-top: 60px; font-size: 10pt; text-align: center; }
@@ -70,6 +82,8 @@ require __DIR__ . '/header.php';
     .card, .card-mcp { border: 0 !important; box-shadow: none !important; margin: 0 !important; }
     .card-body { padding: 0 !important; }
     .bon-wrap { max-width: none; }
+    .bon-tabel thead { display: table-header-group; }
+    .bon-tabel tr, .bon-ttd { break-inside: avoid; page-break-inside: avoid; }
   }
 </style>
 
@@ -104,44 +118,50 @@ require __DIR__ . '/header.php';
         <table class="bon-tabel">
           <thead><tr><th style="width:42%">URAIAN</th><th style="width:25%">JUMLAH</th><th style="width:33%">KETERANGAN</th></tr></thead>
           <tbody>
-            <?php if (!$items): ?>
-              <tr><td colspan="3" style="text-align:center">Tidak ada item.</td></tr>
-            <?php else: ?>
-              <?php foreach ($items as $d): ?>
-                <tr>
-                  <td>
-                    <strong><?= e($bon['keterangan'] ?: '-') ?></strong><br>
-                    <?= e($d['ukuran']) ?><br>
-                    <span class="small">Tgl Produksi: <?= e($bon['tgl_produksi'] ? date('d/m/Y', strtotime($bon['tgl_produksi'])) : '-') ?>
-                      &middot; Shift <?= e($bon['shift'] ?: '-') ?> &middot; Mesin <?= e($bon['no_mesin'] ?: '-') ?></span>
-                  </td>
-                  <td>
-                    Bruto : <?= e(number_format((float) $bon['bruto'], 2, ',', '.')) ?> kg<br>
-                    Bobin : <?= e(number_format((float) $bon['bobin'], 2, ',', '.')) ?> kg<br>
-                    Netto : <?= e(number_format((float) $bon['netto'], 2, ',', '.')) ?> kg
-                  </td>
-                  <td><?= e($d['penyebab_retur'] ?: ($d['tindakan'] ?: '-')) ?></td>
-                </tr>
-              <?php endforeach; ?>
-              <tr class="bon-total">
-                <td>TOTAL: <?= e(format_angka($totalJumlah)) ?> <?= e(strtoupper((string) $satuanTotal)) ?></td>
+            <?php foreach ($shifts as $i => $s): ?>
+              <tr>
                 <td>
-                  Bruto : <?= e(number_format((float) $bon['bruto'], 2, ',', '.')) ?> kg<br>
-                  Bobin : <?= e(number_format((float) $bon['bobin'], 2, ',', '.')) ?> kg<br>
-                  Netto : <?= e(number_format((float) $bon['netto'], 2, ',', '.')) ?> kg
+                  <?php if ($i === 0): ?>
+                    <strong><?= e($bon['keterangan'] ?: '-') ?></strong><br>
+                    <?php foreach ($items as $d): ?><?= e($d['ukuran']) ?><br><?php endforeach; ?>
+                    <?php if (!$items): ?>Tidak ada item.<br><?php endif; ?>
+                  <?php endif; ?>
+                  <span class="small">Tgl Produksi: <?= e($s['tgl_produksi'] ? date('d/m/Y', strtotime($s['tgl_produksi'])) : '-') ?>
+                    &middot; Shift <?= e($s['shift'] ?: '-') ?> &middot; Mesin <?= e($s['no_mesin'] ?: '-') ?></span>
                 </td>
-                <td></td>
+                <td>
+                  Bruto : <?= e(number_format((float) $s['bruto'], 2, ',', '.')) ?> kg<br>
+                  Bobin : <?= e(number_format((float) $s['bobin'], 2, ',', '.')) ?> kg<br>
+                  Netto : <?= e(number_format((float) $s['netto'], 2, ',', '.')) ?> kg
+                </td>
+                <?php if ($i === 0): ?>
+                  <td rowspan="<?= count($shifts) ?>">
+                    <?php foreach ($items as $d): ?>
+                      <div><?php if (count($items)>1): ?><strong><?= e($d['ukuran']) ?>:</strong> <?php endif; ?><?= e($d['penyebab_retur'] ?: ($d['tindakan'] ?: '-')) ?></div>
+                    <?php endforeach; ?>
+                    <?php if (!$items): ?>-<?php endif; ?>
+                  </td>
+                <?php endif; ?>
               </tr>
-            <?php endif; ?>
+            <?php endforeach; ?>
+            <tr class="bon-total">
+              <td>TOTAL: <?= e(implode(', ', $totalLabel) ?: '-') ?></td>
+              <td>
+                Bruto : <?= e(number_format($totals['bruto'], 2, ',', '.')) ?> kg<br>
+                Bobin : <?= e(number_format($totals['bobin'], 2, ',', '.')) ?> kg<br>
+                Netto : <?= e(number_format($totals['netto'], 2, ',', '.')) ?> kg
+              </td>
+              <td></td>
+            </tr>
           </tbody>
         </table>
 
         <div class="bon-ttd">
           <?php if ($revisi): ?>
             <div>Yang Menyerahkan<br>Bag. Gudang<br><br>( ................................ )</div>
-            <div>Yang Menerima<br>Bag. Admin Produksi<br><br>( <?= e($bon['nama_operator']) ?> )</div>
+            <div>Yang Menerima<br>Bag. Admin Produksi<br><br>( .................................... )</div>
           <?php else: ?>
-            <div>Yang Menyerahkan<br>Bag. Admin Produksi<br><br>( <?= e($bon['nama_operator']) ?> )</div>
+            <div>Yang Menyerahkan<br>Bag. Admin Produksi<br><br>( .................................... )</div>
             <div>Yang Menerima<br>Bag. Gudang Afalan<br><br>( ................................ )</div>
           <?php endif; ?>
         </div>

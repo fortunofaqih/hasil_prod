@@ -28,7 +28,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save_tindakan_g
     $r = $pdo->prepare("SELECT * FROM retur_header WHERE id=? AND LOWER(alasan)<>'keluhan mutu'");
     $r->execute([$rid]); $returTindakan = $r->fetch();
     if (!$returTindakan) { set_flash('Data retur tidak ditemukan.', 'danger'); redirect('gudang_retur.php'); }
-    tolak_jika_closed($returTindakan['status'], $balik);
+    tolak_jika_closed($returTindakan['status'], $balik, 'retur_header', $rid);
 
     try {
         $pdo->beginTransaction();
@@ -73,7 +73,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
     $r = $pdo->prepare('SELECT * FROM retur_header WHERE id=?');
     $r->execute([$returId]); $retur = $r->fetch();
     if (!$retur) { set_flash('Data retur tidak ditemukan.', 'danger'); redirect('gudang_retur.php'); }
-    tolak_jika_closed($retur['status'], 'gudang_retur.php?act=form&id=' . $returId);
+    tolak_jika_closed($retur['status'], 'gudang_retur.php?act=form&id=' . $returId, 'retur_header', $returId);
     $jq = $pdo->prepare('SELECT jenis FROM komplain_header WHERE id=?');
     $jq->execute([(int) ($retur['komplain_id'] ?? 0)]);
     $jenisKomplain = $jq->fetchColumn() ?: null;
@@ -148,6 +148,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
 }
 
 $list = $pdo->query("SELECT r.*, k.no_komplain, k.jenis AS komplain_jenis, k.created_by AS marketing_by, k.created_at AS marketing_at,
+                     (SELECT CASE p.jenis_selesai
+                          WHEN 'revisi' THEN 'Revisi'
+                          WHEN 'afal' THEN 'Afal'
+                          WHEN 'masuk stok' THEN 'Masuk Stok'
+                          WHEN 'other' THEN COALESCE(NULLIF(TRIM(p.jenis_selesai_lain), ''), 'Other')
+                          ELSE NULL END
+                        FROM produksi_retur_header p
+                        WHERE p.status='closed' AND (p.retur_id=r.id OR
+                            (p.retur_id IS NULL AND r.komplain_id IS NOT NULL AND p.komplain_id=r.komplain_id))
+                        ORDER BY CASE WHEN p.retur_id=r.id THEN 0 ELSE 1 END, p.id DESC LIMIT 1) AS jenis_penyelesaian_produksi,
                      (SELECT p.id FROM produksi_retur_header p WHERE p.retur_id=r.id OR (r.komplain_id IS NOT NULL AND p.komplain_id=r.komplain_id) ORDER BY p.id DESC LIMIT 1) AS prod_id,
                      (SELECT p.bon_no FROM produksi_retur_header p WHERE p.retur_id=r.id OR (r.komplain_id IS NOT NULL AND p.komplain_id=r.komplain_id) ORDER BY p.id DESC LIMIT 1) AS bon_no
                      FROM retur_header r
@@ -226,7 +236,8 @@ require __DIR__ . '/header.php';
     <a class="btn btn-outline-secondary" href="<?= BASE_URL ?>gudang_retur.php">&larr; Kembali</a>
   </div>
   <?= audit_card($returNoKomplain, 'Audit Input Satpam') ?>
-  <form method="post" action=""<?= form_readonly_attr($returNoKomplain['status'] ?? '') ?>>
+  <form method="post" action=""<?= form_readonly_attr($returNoKomplain['status'] ?? '', 'retur_header', (int) ($returNoKomplain['id'] ?? 0)) ?>>
+  <?php if (!status_is_open($returNoKomplain['status'] ?? '')): ?><div class="p-3 pb-0"><?= tombol_request_edit('gudang_retur.php', 'retur_header', (int) $returNoKomplain['id'], 'gudang_retur.php?act=form_no_komplain&id=' . (int) $returNoKomplain['id']) ?></div><?php endif; ?>
     <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
     <input type="hidden" name="action" value="save_tindakan_gudang">
     <input type="hidden" name="retur_id" value="<?= (int) $returNoKomplain['id'] ?>">
@@ -266,7 +277,8 @@ require __DIR__ . '/header.php';
   </div>
   <?= audit_card($retur ?: null, 'Audit Input Satpam') ?>
   <?= audit_card($gudangRow ?: null, 'Audit Penerimaan Gudang') ?>
-  <form method="post" action=""<?= $sudahDiteruskan ? ' data-readonly' : form_readonly_attr($retur['status'] ?? '') ?>>
+  <?php if (!status_is_open($retur['status'] ?? '')): ?><div class="mb-3"><?= tombol_request_edit('gudang_retur.php', 'retur_header', (int) $retur['id'], 'gudang_retur.php?act=form&id=' . (int) $retur['id']) ?></div><?php endif; ?>
+  <form method="post" action=""<?= $sudahDiteruskan ? ' data-readonly' : form_readonly_attr($retur['status'] ?? '', 'retur_header', (int) ($retur['id'] ?? 0)) ?>>
     <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
     <input type="hidden" name="action" value="save">
     <input type="hidden" name="retur_id" value="<?= (int)$retur['id'] ?>">
@@ -478,8 +490,8 @@ require __DIR__ . '/header.php';
             </td>
             <td><?= $r['asal_usul'] ? e(ucfirst($r['asal_usul'])) : '<span class="text-mute small">Belum dicek gudang</span>' ?></td>
             <td class="small">
-              <?php if (!empty($r['keterangan_produksi'])): ?>
-                <?= e($r['keterangan_produksi']) ?><br>
+              <?php if (!empty($r['jenis_penyelesaian_produksi'])): ?>
+                <?= e($r['jenis_penyelesaian_produksi']) ?><br>
                 <span class="text-mute"><?= user_label($r['produksi_selesai_by']) ?> &middot; <?= e(format_waktu($r['produksi_selesai_at'])) ?></span>
               <?php else: ?>-<?php endif; ?>
             </td>

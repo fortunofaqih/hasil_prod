@@ -186,18 +186,43 @@ function user_label($userId): string
 }
 
 /** Hentikan aksi jika data sudah CLOSE. */
-function tolak_jika_closed($status, string $redirect): void
+/** Cek apakah manager sudah membuka akses edit untuk record tertentu. */
+function akses_edit_dibuka(string $table, int $id): bool
+{
+    if ($table === '' || $id <= 0) { return false; }
+    $stmt = db()->prepare('SELECT 1 FROM akses_edit WHERE target_table=? AND target_id=? AND is_active=1 LIMIT 1');
+    $stmt->execute([$table, $id]);
+    return (bool) $stmt->fetchColumn();
+}
+
+function tolak_jika_closed($status, string $redirect, string $table = '', int $id = 0): void
 {
     if (!status_is_open($status ?? '')) {
+        if ($table !== '' && akses_edit_dibuka($table, $id)) { return; }
         set_flash('Data sudah CLOSE dan tidak bisa diubah.', 'danger');
         redirect($redirect);
     }
 }
 
 /** Atribut form untuk data yang sudah CLOSE (hanya bisa dilihat). */
-function form_readonly_attr($status): string
+function form_readonly_attr($status, string $table = '', int $id = 0): string
 {
-    return status_is_open($status ?? '') ? '' : ' data-readonly';
+    if (status_is_open($status ?? '')) { return ''; }
+    if ($table !== '' && akses_edit_dibuka($table, $id)) { return ''; }
+    return ' data-readonly';
+}
+
+/** Tombol permintaan akses edit (hanya untuk role non-admin/non-manager). */
+function tombol_request_edit(string $portal, string $table, int $id, string $back = ''): string
+{
+    $role = (string) ($GLOBALS['user']['role'] ?? '');
+    if (in_array($role, ['admin', 'manager'], true) || $id <= 0) { return ''; }
+    if (akses_edit_dibuka($table, $id)) { return ''; }
+    $url = BASE_URL . 'request_edit.php?portal=' . rawurlencode($portal)
+         . '&table=' . rawurlencode($table) . '&id=' . $id
+         . '&back=' . rawurlencode($back);
+    return '<a class="btn btn-sm btn-outline-warning" href="' . e($url) . '">'
+         . '<i class="bi bi-unlock"></i> Request Edit</a>';
 }
 
 /** Nama user tampilan laporan: "User A - Marketing" -> "A - Marketing". */

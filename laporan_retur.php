@@ -33,6 +33,24 @@ $hitung = function (array $rows): array {
 [$gOpen, $gClose] = $hitung($gudang);
 [$pOpen, $pClose] = $hitung($produksi);
 
+$remarkOpen = function (string $tab, array $r): string
+{
+    if (($r['status'] ?? '') === 'closed') { return '-'; }
+    return match ($tab) {
+        'komplain' => ($r['jenis'] ?? '') === 'komplain_saja'
+            ? 'Menunggu Tindakan Selanjutnya dari produksi'
+            : 'Menunggu pengecekan gudang & tindak lanjut produksi',
+        'retur' => empty($r['asal_usul'])
+            ? 'Belum dicek gudang'
+            : (strtolower((string) $r['asal_usul']) === 'keluhan mutu'
+                ? 'Menunggu close produksi (keluhan mutu)'
+                : 'Menunggu close gudang'),
+        'produksi' => 'Belum ditutup oleh produksi',
+        'gudang' => 'Menunggu close gudang',
+        default => 'Menunggu tindak lanjut',
+    };
+};
+
 $statusSekarang = status_filter();
 $tabsStatus = status_tabs_dari(array_merge($komplain, $retur, $gudang, $produksi), $statusSekarang);
 $komplain = status_pisah($komplain, $statusSekarang);
@@ -77,11 +95,11 @@ require __DIR__ . '/header.php';
       <div class="card card-mcp"><div class="card-header">Laporan Marketing &mdash; Komplain Mutu</div><div class="card-body p-0">
         <?php if (!$komplain): ?><div class="empty-state">Belum ada komplain.</div><?php else: ?>
         <div class="table-responsive-mcp"><table data-scalable data-search-placeholder="Cari data..." class="table table-mcp mb-0" style="min-width:900px">
-          <thead><tr><th>No. Komplain</th><th>No. SJ</th><th>Customer</th><th>Jenis</th><th>Item</th><th>Tgl</th><th>Status</th></tr></thead>
+          <thead><tr><th>No. Komplain</th><th>No. SJ</th><th>Customer</th><th>Jenis</th><th>Item</th><th>Tgl</th><th>Status</th><?php if ($statusSekarang === 'open'): ?><th>Remark</th><?php endif; ?></tr></thead>
           <tbody><?php foreach ($komplain as $r): ?><tr>
             <td><?= e($r['no_komplain']) ?></td><td><?= e($r['no_sj']) ?></td><td><?= e($r['customer']) ?></td>
             <td><?= $r['jenis'] === 'retur' ? 'Retur' : 'Komplain saja' ?></td><td class="small"><?= str_replace('; ', '<br>', e(ringkasan_item_komplain((int) $r['id']))) ?></td>
-            <td><?= e(format_tanggal($r['tgl_komplain'])) ?></td><td><?= status_tiket($r['status']) ?></td>
+            <td><?= e(format_tanggal($r['tgl_komplain'])) ?></td><td><?= status_tiket($r['status']) ?></td><?php if ($statusSekarang === 'open'): ?><td class="small"><?= e($remarkOpen('komplain', $r)) ?></td><?php endif; ?>
           </tr><?php endforeach; ?></tbody></table></div><?php endif; ?>
       </div></div>
     </div>
@@ -90,12 +108,12 @@ require __DIR__ . '/header.php';
       <div class="card card-mcp"><div class="card-header">Laporan Satpam &mdash; Barang Kembalian</div><div class="card-body p-0">
         <?php if (!$retur): ?><div class="empty-state">Belum ada barang kembalian.</div><?php else: ?>
         <div class="table-responsive-mcp"><table data-scalable data-search-placeholder="Cari data..." class="table table-mcp mb-0" style="min-width:1000px">
-          <thead><tr><th>No. Retur</th><th>No. SJ</th><th>Nopol</th><th>Customer</th><th>Alasan</th><th>Hasil Cek Gudang</th><th>Item</th><th>Status</th></tr></thead>
+          <thead><tr><th>No. Retur</th><th>No. SJ</th><th>Nopol</th><th>Customer</th><th>Alasan</th><th>Hasil Cek Gudang</th><th>Item</th><th>Status</th><?php if ($statusSekarang === 'open'): ?><th>Remark</th><?php endif; ?></tr></thead>
           <tbody><?php foreach ($retur as $r): ?><tr>
             <td><?= e($r['no_retur']) ?></td><td><?= e($r['no_sj']) ?></td><td><?= e($r['nopol']) ?></td><td><?= e($r['customer']) ?></td>
             <td><?= alasan_badge($r['alasan']) ?>
               <?php if (!empty($r['alasan_lain'])): ?><div class="text-mute small"><?= e($r['alasan_lain']) ?></div><?php endif; ?></td><td><?= $r['asal_usul'] ? e(ucfirst($r['asal_usul'])) : '-' ?></td>
-            <td class="small"><?= str_replace('; ', '<br>', e(ringkasan_item_lengkap((int) $r['id']))) ?></td><td><?= status_tiket($r['status']) ?></td>
+            <td class="small"><?= str_replace('; ', '<br>', e(ringkasan_item_lengkap((int) $r['id']))) ?></td><td><?= status_tiket($r['status']) ?></td><?php if ($statusSekarang === 'open'): ?><td class="small"><?= e($remarkOpen('retur', $r)) ?></td><?php endif; ?>
           </tr><?php endforeach; ?></tbody></table></div><?php endif; ?>
       </div></div>
     </div>
@@ -104,12 +122,12 @@ require __DIR__ . '/header.php';
       <div class="card card-mcp"><div class="card-header">Laporan Admin Produksi &mdash; Tindak Lanjut Retur</div><div class="card-body p-0">
         <?php if (!$produksi): ?><div class="empty-state">Belum ada tindak lanjut produksi.</div><?php else: ?>
         <div class="table-responsive-mcp"><table data-scalable data-search-placeholder="Cari data..." class="table table-mcp mb-0" style="min-width:960px">
-          <thead><tr><th>Tgl</th><th>No. Komplain</th><th>No. SJ</th><th>Customer</th><th>Item</th><th>Keterangan Tindak Lanjut</th><th>Status</th></tr></thead>
+          <thead><tr><th>Tgl</th><th>No. Komplain</th><th>No. SJ</th><th>Customer</th><th>Item</th><th>Keterangan Tindak Lanjut</th><th>Status</th><?php if ($statusSekarang === 'open'): ?><th>Remark</th><?php endif; ?></tr></thead>
           <tbody><?php foreach ($produksi as $r): ?><tr>
             <td><?= e(format_tanggal($r['tgl_tindakan'])) ?></td><td><?= e($r['no_komplain']) ?></td><td><?= e($r['no_sj']) ?></td>
             <td><?= e($r['customer']) ?></td>
             <td class="small"><?= str_replace('; ', '<br>', e(!empty($r['retur_id']) ? ringkasan_item_lengkap((int) $r['retur_id']) : ringkasan_item_komplain((int) $r['komplain_id']))) ?></td>
-            <td><?= e(mb_strimwidth((string)$r['keterangan'], 0, 100, '...')) ?></td><td><?= status_tiket($r['status']) ?></td>
+            <td><?= e(mb_strimwidth((string)$r['keterangan'], 0, 100, '...')) ?></td><td><?= status_tiket($r['status']) ?></td><?php if ($statusSekarang === 'open'): ?><td class="small"><?= e($remarkOpen('produksi', $r)) ?></td><?php endif; ?>
           </tr><?php endforeach; ?></tbody></table></div><?php endif; ?>
       </div></div>
     </div>
@@ -118,13 +136,13 @@ require __DIR__ . '/header.php';
       <div class="card card-mcp"><div class="card-header">Laporan Admin Gudang &mdash; Barang Diterima</div><div class="card-body p-0">
         <?php if (!$gudang): ?><div class="empty-state">Belum ada penerimaan gudang.</div><?php else: ?>
         <div class="table-responsive-mcp"><table data-scalable data-search-placeholder="Cari data..." class="table table-mcp mb-0" style="min-width:960px">
-          <thead><tr><th>Tgl Terima</th><th>No. Retur</th><th>No. SJ</th><th>Customer</th><th>Item</th><th>Berat (KG)</th><th>Catatan</th><th>Status</th></tr></thead>
+          <thead><tr><th>Tgl Terima</th><th>No. Retur</th><th>No. SJ</th><th>Customer</th><th>Item</th><th>Berat (KG)</th><th>Catatan</th><th>Status</th><?php if ($statusSekarang === 'open'): ?><th>Remark</th><?php endif; ?></tr></thead>
           <tbody><?php foreach ($gudang as $r): ?><tr>
             <td><?= e(format_tanggal($r['tgl_terima'])) ?></td><td><?= e($r['no_retur']) ?></td><td><?= e($r['no_sj']) ?></td>
             <td><?= e($r['customer']) ?></td>
             <td class="small"><?= str_replace('; ', '<br>', e(ringkasan_item_gudang((int) $r['gudang_id'], (int) $r['retur_id']))) ?></td>
             <td><?= e(number_format((float)$r['total_berat'], 2, ',', '.')) ?></td>
-            <td><?= e(mb_strimwidth((string)$r['catatan'], 0, 40, '...')) ?></td><td><?= status_tiket($r['status']) ?></td>
+            <td><?= e(mb_strimwidth((string)$r['catatan'], 0, 40, '...')) ?></td><td><?= status_tiket($r['status']) ?></td><?php if ($statusSekarang === 'open'): ?><td class="small"><?= e($remarkOpen('gudang', $r)) ?></td><?php endif; ?>
           </tr><?php endforeach; ?></tbody></table></div><?php endif; ?>
       </div></div>
     </div>

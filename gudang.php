@@ -24,7 +24,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
                                JOIN do_header d ON d.id=p.do_header_id WHERE q.id=?');
     $stmt->execute([$qcId]);
     $qc = $stmt->fetch();
-    tolak_jika_closed($qc['do_status'] ?? '', 'gudang.php?act=form&id=' . $qcId);
+    tolak_jika_closed($qc['do_status'] ?? '', 'gudang.php?act=form&id=' . $qcId, 'gudang_header', $qcId);
     if (!$qc || $tgl === '') {
         set_flash('Data gudang tidak lengkap.', 'danger');
         redirect('gudang.php?act=form&id=' . $qcId);
@@ -198,7 +198,8 @@ require __DIR__ . '/header.php';
   <?php if ($qc['do_status'] === 'koreksi' && !empty($qc['catatan_koreksi'])): ?>
     <div class="alert alert-warning"><?= e($qc['catatan_koreksi']) ?></div>
   <?php endif; ?>
-  <form method="post" action=""<?= form_readonly_attr($qc['do_status'] ?? '') ?>>
+  <form method="post" action=""<?= form_readonly_attr($qc['do_status'] ?? '', 'gudang_header', (int) ($qc['id'] ?? 0)) ?>>
+  <?php if (!status_is_open($qc['do_status'] ?? '')): ?><div class="p-3 pb-0"><?= tombol_request_edit('gudang.php', 'gudang_header', (int) $qc['id'], 'gudang.php?act=form&id=' . (int) $qc['id']) ?></div><?php endif; ?>
     <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
     <input type="hidden" name="action" value="save">
     <input type="hidden" name="qc_id" value="<?= (int)$qc['id'] ?>">

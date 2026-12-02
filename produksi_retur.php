@@ -7,6 +7,34 @@ $pdo = db();
 $act = $_GET['act'] ?? 'list';
 $id = (int) ($_GET['id'] ?? 0); // komplain_header id
 
+// Retur fisik harus dicatat Satpam dan diteruskan Gudang sebelum Produksi.
+// Semua retur keluhan mutu terkait harus siap karena save menutup seluruhnya.
+function pr_retur_gate(PDO $pdo, int $komplainId, int $returId = 0): string {
+    if ($returId > 0) {
+        $q = $pdo->prepare('SELECT komplain_id, diteruskan_produksi_at FROM retur_header WHERE id=?');
+        $q->execute([$returId]);
+        $r = $q->fetch();
+        if (!$r) { return 'Retur tidak ditemukan.'; }
+        if (!empty($r['komplain_id'])) {
+            return pr_retur_gate($pdo, (int) $r['komplain_id']);
+        }
+        return empty($r['diteruskan_produksi_at']) ? 'Menunggu proses Gudang' : '';
+    }
+    $q = $pdo->prepare("SELECT COUNT(*) AS tercatat,
+        COALESCE(SUM(CASE WHEN LOWER(alasan)='keluhan mutu' THEN 1 ELSE 0 END),0) AS mutu,
+        COALESCE(SUM(CASE WHEN LOWER(alasan)='keluhan mutu' AND diteruskan_produksi_at IS NOT NULL THEN 1 ELSE 0 END),0) AS siap
+        FROM retur_header WHERE komplain_id=?");
+    $q->execute([$komplainId]);
+    $r = $q->fetch();
+    return pr_retur_gate_status((int) $r['tercatat'], (int) $r['mutu'], (int) $r['siap']);
+}
+
+function pr_retur_gate_status(int $tercatat, int $mutu, int $siap): string {
+    if ($tercatat === 0) { return 'Menunggu pencatatan Satpam'; }
+    if ($mutu === 0 || $siap !== $mutu) { return 'Menunggu proses Gudang'; }
+    return '';
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save_tindakan_saja') {
     if (!csrf_check()) { set_flash('Token tidak valid.', 'danger'); redirect('produksi_retur.php'); }
     $kid = (int) post('komplain_id');
@@ -72,15 +100,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
         redirect($balik);
     }
     if ($jenisSelesai !== 'other') { $jenisSelesaiLain = null; }
-    $tglProduksi = post('tgl_produksi'); $shift = post('shift'); $noMesin = trim((string) post('no_mesin'));
-    $namaOperator = trim((string) post('nama_operator')); $namaMandor = trim((string) post('nama_mandor'));
-    $namaKabag = trim((string) post('nama_kabag')); $namaQc = trim((string) post('nama_qc'));
-    $bruto = post('bruto'); $bobin = post('bobin'); $netto = post('netto');
-    if (!$jenisSelesai || $tglProduksi === '' || $shift === '' || $noMesin === '' || $namaOperator === ''
-        || $namaMandor === '' || $namaKabag === '' || $namaQc === '' || $bruto === '' || $bobin === '' || $netto === '') {
-        set_flash('Lengkapi Detail Produksi dan pilih Jenis Penyelesaian (Revisi/Afal).', 'danger');
-        redirect($balik);
+    // Detail per shift: validasi seluruh baris dan hitung total di server.
+    $shiftRows = $_POST['detail_produksi'] ?? [];
+    $detailProduksi = [];
+    $totals = ['bruto'=>0, 'bobin'=>0, 'netto'=>0];
+    $limits = ['no_mesin'=>50, 'nama_operator'=>100, 'nama_mandor'=>100, 'nama_kabag'=>100, 'nama_qc'=>100];
+    if (!$jenisSelesai || !is_array($shiftRows) || !$shiftRows || count($shiftRows) > 50) {
+        set_flash('Lengkapi Detail Produksi (1-50 baris) dan Jenis Penyelesaian.', 'danger'); redirect($balik);
     }
+    foreach ($shiftRows as $row) {
+        $valid = is_array($row);
+        $clean = [];
+        foreach (array_merge(['tgl_produksi','shift'], array_keys($limits), array_keys($totals)) as $key) {
+            $value = is_array($row) ? ($row[$key] ?? null) : null;
+            if (!is_string($value) || trim($value) === '') { $valid = false; break; }
+            $clean[$key] = trim($value);
+        }
+        if ($valid) {
+            $dt = DateTimeImmutable::createFromFormat('!Y-m-d', $clean['tgl_produksi']);
+            $valid = $dt && $dt->format('Y-m-d') === $clean['tgl_produksi'] && in_array($clean['shift'], ['1','2','3'], true);
+            foreach ($limits as $key=>$limit) { if (strlen($clean[$key]) > $limit) { $valid = false; } }
+            foreach ($totals as $key=>$total) {
+                if (!preg_match('/^\d{1,10}(?:\.\d{1,2})?$/D', $clean[$key])) { $valid = false; }
+            }
+        }
+        if (!$valid) { set_flash('Detail Produksi baris ' . (count($detailProduksi)+1) . ' tidak lengkap atau tidak valid.', 'danger'); redirect($balik); }
+        foreach ($totals as $key=>$total) { $totals[$key] += (int) round((float)$clean[$key]*100); }
+        $detailProduksi[] = $clean;
+    }
+    foreach ($totals as $total) { if ($total > 999999999999) { set_flash('Total berat melebihi kapasitas database.', 'danger'); redirect($balik); } }
+    // Header lama tetap kompatibel: identitas baris pertama, berat total seluruh detail.
+    $first = $detailProduksi[0];
+    $tglProduksi = $first['tgl_produksi']; $shift = $first['shift']; $noMesin = $first['no_mesin'];
+    $namaOperator = $first['nama_operator']; $namaMandor = $first['nama_mandor'];
+    $namaKabag = $first['nama_kabag']; $namaQc = $first['nama_qc'];
+    $bruto = $totals['bruto']/100; $bobin = $totals['bobin']/100; $netto = $totals['netto']/100;
     $prefixBon = match ($jenisSelesai) {
         'revisi' => 'BON-REV',
         'afal' => 'BON-AFAL',
@@ -96,19 +150,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
         $rr = $pdo->prepare('SELECT * FROM retur_header WHERE id=?');
         $rr->execute([$returId]); $returData = $rr->fetch();
         if (!$returData) { set_flash('Retur tidak ditemukan.', 'danger'); redirect('produksi_retur.php'); }
-        tolak_jika_closed($returData['status'], $balik);
+        tolak_jika_closed($returData['status'], $balik, 'retur_header', $returId);
         $returKeluhan = [$returId];
         $komplainId = (int) ($returData['komplain_id'] ?? 0);
         if ($komplainId > 0) {
             $k = $pdo->prepare('SELECT * FROM komplain_header WHERE id=?');
             $k->execute([$komplainId]); $komplain = $k->fetch();
-            if ($komplain) { tolak_jika_closed($komplain['status'], $balik); }
+            if ($komplain) { tolak_jika_closed($komplain['status'], $balik, 'komplain_header', $komplainId); }
         }
     } else {
         $k = $pdo->prepare('SELECT * FROM komplain_header WHERE id=?');
         $k->execute([$komplainId]); $komplain = $k->fetch();
         if (!$komplain) { set_flash('Komplain tidak ditemukan.', 'danger'); redirect('produksi_retur.php'); }
-        tolak_jika_closed($komplain['status'], $balik);
+        if ($komplain['jenis'] !== 'retur') { set_flash('Jenis komplain bukan retur.', 'danger'); redirect('produksi_retur.php'); }
+        tolak_jika_closed($komplain['status'], $balik, 'komplain_header', $komplainId);
         $km = $pdo->prepare("SELECT id FROM retur_header WHERE komplain_id=? AND LOWER(alasan)='keluhan mutu'");
         $km->execute([$komplainId]);
         $returKeluhan = array_map('intval', $km->fetchAll(PDO::FETCH_COLUMN));
@@ -121,6 +176,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
 
     try {
         $pdo->beginTransaction();
+        $gate = pr_retur_gate($pdo, $komplainId, $returId);
+        if ($gate !== '') {
+            $pdo->rollBack();
+            set_flash($gate . '. Retur belum dapat diproses Produksi.', 'warning');
+            redirect('produksi_retur.php');
+        }
         $exist = $pdo->prepare('SELECT id FROM produksi_retur_header WHERE ' . ($returId > 0 ? 'retur_id=?' : 'komplain_id=?') . ' ORDER BY id DESC LIMIT 1');
         $exist->execute([$returId > 0 ? $returId : $komplainId]);
         $headId = (int) $exist->fetchColumn();
@@ -146,6 +207,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
                     $namaOperator, $namaMandor, $namaKabag, $namaQc, (float) $bruto, (float) $bobin, (float) $netto,
                     $bonNoBaru, $bonAtBaru, user_id(), user_id()]);
             $headId = (int) $pdo->lastInsertId();
+        }
+        // Simpan semua detail shift dalam transaksi yang sama dengan header dan BON.
+        $pdo->prepare('DELETE FROM produksi_retur_shift WHERE produksi_retur_header_id=?')->execute([$headId]);
+        $insShift = $pdo->prepare('INSERT INTO produksi_retur_shift
+            (produksi_retur_header_id, urut, tgl_produksi, shift, no_mesin, nama_operator, nama_mandor, nama_kabag, nama_qc, bruto, bobin, netto, created_by, modified_by)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+        foreach ($detailProduksi as $i=>$row) {
+            $insShift->execute([$headId,$i+1,$row['tgl_produksi'],$row['shift'],$row['no_mesin'],$row['nama_operator'],$row['nama_mandor'],$row['nama_kabag'],$row['nama_qc'],$row['bruto'],$row['bobin'],$row['netto'],user_id(),user_id()]);
         }
         $ins = $pdo->prepare('INSERT INTO produksi_retur_detail
             (produksi_retur_header_id, ukuran, jumlah, satuan, tindakan, penyebab_retur, created_by, modified_by, created_at, modified_at)
@@ -190,7 +259,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
     }
 }
 
-$list = $pdo->query("SELECT k.*, 0 AS dari_retur, (SELECT COUNT(*) FROM produksi_retur_header p WHERE p.komplain_id=k.id) AS sudah,
+$list = $pdo->query("SELECT k.*, 0 AS dari_retur,
+                     (SELECT COUNT(*) FROM retur_header r WHERE r.komplain_id=k.id) AS retur_tercatat,
+                     (SELECT COUNT(*) FROM retur_header r WHERE r.komplain_id=k.id AND LOWER(r.alasan)='keluhan mutu') AS retur_mutu,
+                     (SELECT COUNT(*) FROM retur_header r WHERE r.komplain_id=k.id AND LOWER(r.alasan)='keluhan mutu' AND r.diteruskan_produksi_at IS NOT NULL) AS retur_siap,
+                     (SELECT COUNT(*) FROM produksi_retur_header p WHERE p.komplain_id=k.id) AS sudah,
                      (SELECT p.id FROM produksi_retur_header p WHERE p.komplain_id=k.id ORDER BY p.id DESC LIMIT 1) AS prod_id,
                      (SELECT p.bon_no FROM produksi_retur_header p WHERE p.komplain_id=k.id ORDER BY p.id DESC LIMIT 1) AS bon_no
                      FROM komplain_header k WHERE k.jenis='retur' ORDER BY k.id DESC")->fetchAll();
@@ -219,6 +292,10 @@ if ($act === 'form' && $returIdGet > 0) {
     $rr = $pdo->prepare('SELECT * FROM retur_header WHERE id=?');
     $rr->execute([$returIdGet]); $returData = $rr->fetch();
     if ($returData) {
+        if (status_is_open($returData['status'])) {
+            $gate = pr_retur_gate($pdo, 0, $returIdGet);
+            if ($gate !== '') { set_flash($gate . '. Retur belum dapat diproses Produksi.', 'warning'); redirect('produksi_retur.php'); }
+        }
         $komplain = [
             'id' => 0, 'no_komplain' => $returData['no_retur'], 'no_sj' => $returData['no_sj'],
             'customer' => $returData['customer'], 'status' => $returData['status'], 'jenis' => 'retur',
@@ -240,6 +317,11 @@ if ($act === 'form' && $returIdGet > 0) {
     $stmt = $pdo->prepare('SELECT * FROM komplain_header WHERE id=?');
     $stmt->execute([$id]); $komplain = $stmt->fetch();
     if ($komplain) {
+        if ($komplain['jenis'] !== 'retur') { set_flash('Jenis komplain bukan retur.', 'danger'); redirect('produksi_retur.php'); }
+        if (status_is_open($komplain['status'])) {
+            $gate = pr_retur_gate($pdo, $id);
+            if ($gate !== '') { set_flash($gate . '. Retur belum dapat diproses Produksi.', 'warning'); redirect('produksi_retur.php'); }
+        }
         $stmt = $pdo->prepare('SELECT * FROM komplain_detail WHERE komplain_header_id=? ORDER BY id');
         $stmt->execute([$id]); $items = $stmt->fetchAll();
         $stmt = $pdo->prepare('SELECT * FROM produksi_retur_header WHERE komplain_id=? ORDER BY id DESC LIMIT 1');
@@ -251,6 +333,24 @@ if ($act === 'form' && $returIdGet > 0) {
         }
         $km = $pdo->prepare("SELECT id FROM retur_header WHERE komplain_id=? AND LOWER(alasan)='keluhan mutu'");
         $km->execute([$id]); $returKeluhan = array_map('intval', $km->fetchAll(PDO::FETCH_COLUMN));
+    }
+}
+
+// Baca detail shift; transaksi lama tetap tampil dari header jika belum memiliki detail.
+$shiftDetails = [];
+$beratGudang = null;
+if ($act === 'form' && $komplain) {
+    if ($head) {
+        $q = $pdo->prepare('SELECT * FROM produksi_retur_shift WHERE produksi_retur_header_id=? ORDER BY urut,id');
+        $q->execute([$head['id']]); $shiftDetails = $q->fetchAll();
+    }
+    if (!$shiftDetails) { $shiftDetails = [$head ?: ['tgl_produksi'=>date('Y-m-d')]]; }
+    if ($returKeluhan) {
+        $marks = implode(',', array_fill(0,count($returKeluhan),'?'));
+        $q = $pdo->prepare("SELECT SUM(d.berat_kg) FROM gudang_retur_detail d
+            JOIN gudang_retur_header h ON h.id=d.gudang_retur_header_id
+            WHERE h.retur_id IN ($marks) AND h.id=(SELECT MAX(h2.id) FROM gudang_retur_header h2 WHERE h2.retur_id=h.retur_id)");
+        $q->execute($returKeluhan); $beratGudang = $q->fetchColumn();
     }
 }
 
@@ -281,7 +381,8 @@ require __DIR__ . '/header.php';
     <a class="btn btn-outline-secondary" href="<?= BASE_URL ?>produksi_retur.php">&larr; Kembali</a>
   </div>
   <?= audit_card($komplainSaja, 'Audit Komplain Marketing') ?>
-  <form method="post" action=""<?= form_readonly_attr($komplainSaja['status'] ?? '') ?>>
+  <form method="post" action=""<?= form_readonly_attr($komplainSaja['status'] ?? '', 'komplain_header', (int) ($komplainSaja['id'] ?? 0)) ?>>
+  <?php if (!status_is_open($komplainSaja['status'] ?? '')): ?><div class="p-3 pb-0"><?= tombol_request_edit('produksi_retur.php', 'komplain_header', (int) $komplainSaja['id'], 'produksi_retur.php?act=form_saja&id=' . (int) $komplainSaja['id']) ?></div><?php endif; ?>
     <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
     <input type="hidden" name="action" value="save_tindakan_saja">
     <input type="hidden" name="komplain_id" value="<?= (int) $komplainSaja['id'] ?>">
@@ -328,7 +429,8 @@ require __DIR__ . '/header.php';
       <?php endif; ?>
     </div>
   <?php endif; ?>
-    <form method="post" action=""<?= form_readonly_attr($komplain['status'] ?? '') ?>>
+    <form method="post" action=""<?= form_readonly_attr($komplain['status'] ?? '', 'komplain_header', (int) ($komplain['id'] ?? 0)) ?>>
+  <?php if (!status_is_open($komplain['status'] ?? '')): ?><div class="p-3 pb-0"><?= tombol_request_edit('produksi_retur.php', 'komplain_header', (int) $komplain['id'], 'produksi_retur.php?act=form&id=' . (int) $komplain['id']) ?></div><?php endif; ?>
     <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
     <input type="hidden" name="action" value="save">
     <input type="hidden" name="komplain_id" value="<?= $returIdGet ? 0 : (int)$komplain['id'] ?>">
@@ -343,36 +445,69 @@ require __DIR__ . '/header.php';
         </dl>
       </div>
     </div>
-    <div class="card card-mcp">
-      <div class="card-header">Detail Produksi</div>
+    <div class="card card-mcp" id="detailProduksiCard">
+      <div class="card-header d-flex align-items-center justify-content-between gap-2">
+        <span>Detail Produksi</span>
+        <button type="button" class="btn btn-sm btn-outline-primary" id="prAddShift">+ Tambah Detail</button>
+      </div>
       <div class="card-body">
-        <div class="row g-3">
-          <div class="col-12 col-md-4"><label class="form-label">Tanggal Produksi</label>
-            <input type="date" class="form-control" name="tgl_produksi" required value="<?= e($head['tgl_produksi'] ?? date('Y-m-d')) ?>"></div>
-          <div class="col-12 col-md-4"><label class="form-label">Shift</label>
-            <select class="form-select" name="shift" required>
-              <option value="">-- Pilih Shift --</option>
-              <?php foreach (['1','2','3'] as $s): ?><option value="<?= $s ?>" <?= (($head['shift'] ?? '') === $s) ? 'selected' : '' ?>>Shift <?= $s ?></option><?php endforeach; ?>
-            </select></div>
-          <div class="col-12 col-md-4"><label class="form-label">No. Mesin</label>
-            <input class="form-control" name="no_mesin" required value="<?= e($head['no_mesin'] ?? '') ?>"></div>
-          <div class="col-12 col-md-6"><label class="form-label">Nama Operator</label>
-            <input class="form-control" name="nama_operator" required value="<?= e($head['nama_operator'] ?? '') ?>"></div>
-          <div class="col-12 col-md-6"><label class="form-label">Nama Mandor</label>
-            <input class="form-control" name="nama_mandor" required value="<?= e($head['nama_mandor'] ?? '') ?>"></div>
-          <div class="col-12 col-md-6"><label class="form-label">Nama Kabag</label>
-            <input class="form-control" name="nama_kabag" required value="<?= e($head['nama_kabag'] ?? '') ?>"></div>
-          <div class="col-12 col-md-6"><label class="form-label">Nama QC</label>
-            <input class="form-control" name="nama_qc" required value="<?= e($head['nama_qc'] ?? '') ?>"></div>
-          <div class="col-12 col-md-4"><label class="form-label">Bruto (KG)</label>
-            <input type="number" step="0.01" min="0" class="form-control" name="bruto" required value="<?= e($head['bruto'] ?? '') ?>"></div>
-          <div class="col-12 col-md-4"><label class="form-label">Bobin (KG)</label>
-            <input type="number" step="0.01" min="0" class="form-control" name="bobin" required value="<?= e($head['bobin'] ?? '') ?>"></div>
-          <div class="col-12 col-md-4"><label class="form-label">Netto (KG)</label>
-            <input type="number" step="0.01" min="0" class="form-control" name="netto" required value="<?= e($head['netto'] ?? '') ?>"></div>
+        <div id="prShiftRows">
+        <?php foreach ($shiftDetails as $i=>$sr): ?>
+          <div class="pr-shift-row border rounded p-3 mb-3">
+            <div class="d-flex justify-content-between align-items-center mb-2"><strong class="pr-row-title">Detail <?= $i+1 ?></strong><button type="button" class="btn btn-sm btn-outline-danger pr-remove">Hapus</button></div>
+            <div class="row g-2">
+              <div class="col-12 col-sm-5 col-lg-3"><label class="form-label">Tanggal Produksi</label><input type="date" class="form-control" data-key="tgl_produksi" name="detail_produksi[<?= $i ?>][tgl_produksi]" required value="<?= e($sr['tgl_produksi'] ?? '') ?>"></div>
+              <div class="col-6 col-sm-3 col-lg-2"><label class="form-label">Shift</label><select class="form-select" data-key="shift" name="detail_produksi[<?= $i ?>][shift]" required><option value="">Pilih</option><?php foreach (['1','2','3'] as $sh): ?><option value="<?= $sh ?>" <?= ((string)($sr['shift'] ?? '') === $sh) ? 'selected' : '' ?>>Shift <?= $sh ?></option><?php endforeach; ?></select></div>
+              <div class="col-6 col-sm-4 col-lg-3"><label class="form-label">No. Mesin</label><input class="form-control" data-key="no_mesin" name="detail_produksi[<?= $i ?>][no_mesin]" maxlength="50" required value="<?= e($sr['no_mesin'] ?? '') ?>"></div>
+              <?php foreach (['nama_operator'=>'OP','nama_mandor'=>'MT','nama_kabag'=>'Kabag','nama_qc'=>'QC'] as $key=>$label): ?>
+                <div class="col-6 col-lg-2"><label class="form-label"><?= e($label) ?></label><input class="form-control" data-key="<?= e($key) ?>" name="detail_produksi[<?= $i ?>][<?= e($key) ?>]" maxlength="100" required value="<?= e($sr[$key] ?? '') ?>"></div>
+              <?php endforeach; ?>
+              <?php foreach (['bruto'=>'Bruto','bobin'=>'Bobin','netto'=>'Netto'] as $key=>$label): ?>
+                <div class="col-12 col-sm-4 col-lg-2"><label class="form-label"><?= e($label) ?> (KG)</label><input type="number" step="0.01" min="0" max="9999999999.99" class="form-control pr-weight" data-key="<?= e($key) ?>" name="detail_produksi[<?= $i ?>][<?= e($key) ?>]" required value="<?= e($sr[$key] ?? '') ?>"></div>
+              <?php endforeach; ?>
+            </div>
+          </div>
+        <?php endforeach; ?>
+        </div>
+        <div class="border rounded p-3 bg-light">
+          <strong>Total Detail Produksi</strong>
+          <div class="row g-2 mt-1">
+            <?php foreach (['bruto'=>'Bruto','bobin'=>'Bobin','netto'=>'Netto'] as $key=>$label): ?>
+              <div class="col-4"><div class="small">Total <?= e($label) ?></div><strong id="prTotal_<?= e($key) ?>">0,00</strong> KG</div>
+            <?php endforeach; ?>
+          </div>
+          <hr class="my-2">
+          <div class="small">Berat aktual Gudang: <strong><?= $beratGudang === null || $beratGudang === false ? 'Belum tersedia' : e(number_format((float)$beratGudang,2,',','.')).' KG' ?></strong></div>
+          <div class="small" id="prCompare" data-gudang="<?= e($beratGudang === null || $beratGudang === false ? '' : (string)$beratGudang) ?>"></div>
+          <div class="small text-muted">Selisih bruto/netto terhadap berat Gudang sebagai informasi; tidak memblokir penyimpanan.</div>
         </div>
       </div>
     </div>
+    <script>
+    (() => {
+      const root = document.getElementById('prShiftRows'), add = document.getElementById('prAddShift');
+      const form = root.closest('form');
+      const fmt = new Intl.NumberFormat('id-ID',{minimumFractionDigits:2,maximumFractionDigits:2});
+      const rows = () => [...root.querySelectorAll('.pr-shift-row')];
+      const readonly = () => [...root.querySelectorAll('input,select')].some(el=>el.disabled || el.readOnly) || form.matches('[data-readonly="true"], [data-readonly="1"]');
+      function refresh(){
+        const sums={bruto:0,bobin:0,netto:0};
+        rows().forEach((row,i)=>{
+          row.querySelector('.pr-row-title').textContent='Detail '+(i+1);
+          row.querySelectorAll('[data-key]').forEach(el=>{el.name=`detail_produksi[${i}][${el.dataset.key}]`; if(el.classList.contains('pr-weight')) sums[el.dataset.key]+=Math.round((Number(el.value)||0)*100);});
+          row.querySelector('.pr-remove').disabled=rows().length===1 || readonly();
+        });
+        add.disabled=rows().length>=50 || readonly();
+        Object.keys(sums).forEach(k=>document.getElementById('prTotal_'+k).textContent=fmt.format(sums[k]/100));
+        const compare=document.getElementById('prCompare');
+        if(compare.dataset.gudang!=='') { const g=Math.round(Number(compare.dataset.gudang)*100); compare.textContent='Selisih Bruto: '+fmt.format((sums.bruto-g)/100)+' KG | Selisih Netto: '+fmt.format((sums.netto-g)/100)+' KG'; }
+      }
+      add.addEventListener('click',()=>{if(readonly()||rows().length>=50)return; const row=rows()[0].cloneNode(true); row.querySelectorAll('[data-key]').forEach(el=>{el.value=el.dataset.key==='tgl_produksi'?rows().at(-1).querySelector('[data-key="tgl_produksi"]').value:'';}); root.appendChild(row);refresh();});
+      root.addEventListener('click',ev=>{const btn=ev.target.closest('.pr-remove');if(btn&&!readonly()&&rows().length>1){btn.closest('.pr-shift-row').remove();refresh();}});
+      root.addEventListener('input',refresh); refresh();
+      document.addEventListener('DOMContentLoaded',refresh);
+    })();
+    </script>
     <div class="card card-mcp">
       <div class="card-header">Rencana Penyelesaian / Perbaikan</div>
       <div class="card-body">
@@ -474,7 +609,13 @@ require __DIR__ . '/header.php';
             <td><?= (int)$k['sudah'] > 0 ? '<span class="badge bg-info text-dark">Sudah diisi</span>' : '<span class="badge bg-warning text-dark">Belum</span>' ?></td>
             <td>
               <?php if (status_is_open($k['status'])): ?>
+                <?php $gate = !empty($k['dari_retur']) ? '' : pr_retur_gate_status((int) $k['retur_tercatat'], (int) $k['retur_mutu'], (int) $k['retur_siap']); ?>
+                <?php if ($gate !== ''): ?>
+                  <button type="button" class="btn btn-sm btn-outline-secondary" disabled>Proses</button>
+                  <div class="text-mute small mt-1"><?= e($gate) ?></div>
+                <?php else: ?>
                 <a class="btn btn-sm btn-outline-primary" href="<?= BASE_URL ?>produksi_retur.php?act=form<?= !empty($k['dari_retur']) ? '&retur_id=' . (int) $k['id'] : '&id=' . (int) $k['id'] ?>">Proses</a>
+                <?php endif; ?>
               <?php else: ?>
                 <a class="btn btn-sm btn-outline-secondary" href="<?= BASE_URL ?>produksi_retur.php?act=form<?= !empty($k['dari_retur']) ? '&retur_id=' . (int) $k['id'] : '&id=' . (int) $k['id'] ?>">Lihat</a>
               <?php endif; ?>

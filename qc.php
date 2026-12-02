@@ -23,7 +23,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
                            JOIN do_header d ON d.id=p.do_header_id WHERE p.id=?');
     $stmt->execute([$prodId]);
     $prod = $stmt->fetch();
-    tolak_jika_closed($prod['do_status'] ?? '', 'qc.php?act=form&id=' . $prodId);
+    tolak_jika_closed($prod['do_status'] ?? '', 'qc.php?act=form&id=' . $prodId, 'qc_header', $prodId);
     if (!$prod || $tgl === '') {
         set_flash('Data QC tidak lengkap.', 'danger');
         redirect('qc.php?act=form&id=' . $prodId);
@@ -156,7 +156,8 @@ require __DIR__ . '/header.php';
   <?php if (!empty($prod['catatan_koreksi'])): ?>
     <div class="alert alert-warning"><?= e($prod['catatan_koreksi']) ?></div>
   <?php endif; ?>
-  <form method="post" action=""<?= form_readonly_attr($prod['do_status'] ?? '') ?>>
+  <form method="post" action=""<?= form_readonly_attr($prod['do_status'] ?? '', 'qc_header', (int) ($prod['id'] ?? 0)) ?>>
+  <?php if (!status_is_open($prod['do_status'] ?? '')): ?><div class="p-3 pb-0"><?= tombol_request_edit('qc.php', 'qc_header', (int) $prod['id'], 'qc.php?act=form&id=' . (int) $prod['id']) ?></div><?php endif; ?>
     <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
     <input type="hidden" name="action" value="save">
     <input type="hidden" name="produksi_id" value="<?= (int)$prod['id'] ?>">

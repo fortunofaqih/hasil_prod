@@ -37,7 +37,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
     $editId = (int) post('id');
     $cekSt = $pdo->prepare('SELECT status FROM komplain_header WHERE id=?');
     $cekSt->execute([$editId]);
-    tolak_jika_closed($cekSt->fetchColumn(), 'komplain.php?act=form&id=' . $editId . '');
+    tolak_jika_closed($cekSt->fetchColumn(), 'komplain.php?act=form&id=' . $editId . '', 'komplain_header', $editId);
     $jenis = in_array(post('jenis'), ['komplain_saja', 'retur'], true) ? post('jenis') : 'komplain_saja';
     $ukuranArr = $_POST['ukuran'] ?? [];
     $jumlahArr = $_POST['jumlah'] ?? [];
@@ -82,7 +82,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
             $old->execute([$editId]); $existing = $old->fetch();
             $fields = 'no_sj=?, customer=?, tgl_komplain=?, kategori=?, tgl_kirim=?, no_mcp=?, jenis=?, status=?, keterangan_selesai=?, modified_by=?, modified_at=?';
             $params = [$noSj, post('customer'), post('tgl_komplain'), $kategori, $tglKirim, $noMcp, $jenis,
-                $jenis === 'komplain_saja' ? 'closed' : 'open', post('keterangan_selesai'), user_id(), date('Y-m-d H:i:s')];
+                'open', post('keterangan_selesai'), user_id(), date('Y-m-d H:i:s')];
             if ($buktiKeluhan) { $fields .= ', bukti_keluhan=?'; $params[] = $buktiKeluhan; }
             if ($buktiSelesai) { $fields .= ', bukti_selesai=?'; $params[] = $buktiSelesai; }
             $params[] = $editId;
@@ -95,7 +95,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
                 (no_komplain, no_sj, customer, tgl_komplain, kategori, tgl_kirim, no_mcp, jenis, status, bukti_keluhan, bukti_selesai, keterangan_selesai, created_by, modified_by, created_at, modified_at)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW(),NOW())')
                 ->execute([$noKomplain, $noSj, post('customer'), post('tgl_komplain'), $kategori, $tglKirim, $noMcp, $jenis,
-                    $jenis === 'komplain_saja' ? 'closed' : 'open', $buktiKeluhan, $buktiSelesai,
+                    'open', $buktiKeluhan, $buktiSelesai,
                     post('keterangan_selesai'), user_id(), user_id()]);
             $komplainId = (int) $pdo->lastInsertId();
         }
@@ -113,7 +113,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
             @unlink(UPLOAD_KOMPLAIN_DIR . $existing['bukti_keluhan']);
         }
         set_flash($jenis === 'komplain_saja'
-            ? 'Komplain tersimpan dan langsung CLOSE (diselesaikan ke customer).'
+            ? 'Komplain tersimpan. Status OPEN, menunggu Tindakan Selanjutnya dari Admin Produksi.'
             : 'Komplain retur dikirim ke Admin Produksi dan dibagikan ke Satpam & Gudang.');
         redirect('komplain.php');
     } catch (PDOException $ex) {
@@ -128,7 +128,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'delete') {
     $hapus = (int) post('id');
     $row = $pdo->prepare('SELECT bukti_keluhan, bukti_selesai, created_by, status FROM komplain_header WHERE id=?');
     $row->execute([$hapus]); $k = $row->fetch();
-    tolak_jika_closed($k['status'] ?? '', 'komplain.php');
+    tolak_jika_closed($k['status'] ?? '', 'komplain.php', 'komplain_header', $hapus);
     if ($k && ((int)$k['created_by'] === user_id() || $user['role'] === 'admin')) {
         $pdo->prepare('DELETE FROM komplain_header WHERE id=?')->execute([$hapus]);
         if ($k['bukti_keluhan']) { @unlink(UPLOAD_KOMPLAIN_DIR . $k['bukti_keluhan']); }
@@ -174,7 +174,8 @@ require __DIR__ . '/header.php';
     <a class="btn btn-outline-secondary" href="<?= BASE_URL ?>komplain.php">&larr; Kembali</a>
   </div>
   <?= audit_card($edit ?: null, 'Audit Data Komplain') ?>
-    <form method="post" enctype="multipart/form-data" action=""<?= form_readonly_attr($edit['status'] ?? '') ?>>
+    <form method="post" enctype="multipart/form-data" action=""<?= form_readonly_attr($edit['status'] ?? '', 'komplain_header', (int) ($edit['id'] ?? 0)) ?>>
+  <?php if (!status_is_open($edit['status'] ?? '')): ?><div class="p-3 pb-0"><?= tombol_request_edit('komplain.php', 'komplain_header', (int) $edit['id'], 'komplain.php?act=form&id=' . (int) $edit['id']) ?></div><?php endif; ?>
     <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
     <input type="hidden" name="action" value="save">
     <input type="hidden" name="id" value="<?= $edit ? (int)$edit['id'] : 0 ?>">
@@ -207,7 +208,7 @@ require __DIR__ . '/header.php';
                 <div class="form-check form-check-card border rounded">
                   <input class="form-check-input" type="radio" name="jenis" id="jenis_saja" value="komplain_saja"
                          required <?= (($edit['jenis'] ?? 'komplain_saja') === 'komplain_saja') ? 'checked' : '' ?>>
-                  <label class="form-check-label small" for="jenis_saja">Komplain saja, barang tetap diterima customer (langsung CLOSE)</label>
+                  <label class="form-check-label small" for="jenis_saja">Komplain saja, barang tetap diterima customer (menunggu tindakan produksi)</label>
                 </div>
               </div>
               <div class="col-12 col-md-6">
@@ -227,7 +228,7 @@ require __DIR__ . '/header.php';
       <div class="card-header">Item yang Dikeluhkan</div>
       <div class="card-body">
         <div class="table-responsive-mcp"><table class="table table-mcp" id="itemTable" style="min-width:780px">
-          <thead><tr><th>Ukuran</th><th>Jumlah (KG)</th><th>Jumlah</th><th>Satuan</th><th>Keterangan</th><th></th></tr></thead>
+          <thead><tr><th>Ukuran</th><th>Jumlah (KG)</th><th>Jumlah</th><th>Satuan</th><th>Ket. Keluhan</th><th></th></tr></thead>
           <tbody>
             <?php $items = $editItems ?: [['ukuran'=>'','jumlah'=>'','jumlah_kg'=>'','satuan'=>'roll','keterangan'=>'']]; ?>
             <?php foreach ($items as $it): ?>

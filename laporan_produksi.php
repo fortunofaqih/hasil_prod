@@ -14,16 +14,20 @@ if ($dari > $sampai) { [$dari, $sampai] = [$sampai, $dari]; }
 $stmt = $pdo->prepare("SELECT p.*,
     COALESCE(k.customer, r.customer) AS customer,
     COALESCE(k.no_sj, r.no_sj) AS no_sj,
-    COALESCE(k.no_komplain, r.no_retur) AS no_ref
+    COALESCE(k.no_komplain, r.no_retur) AS no_ref,
+    k.kategori AS kategori
     FROM produksi_retur_header p
     LEFT JOIN komplain_header k ON k.id=p.komplain_id
     LEFT JOIN retur_header r ON r.id=p.retur_id
-    WHERE COALESCE(p.tgl_produksi, p.tgl_tindakan) BETWEEN ? AND ?
+    WHERE EXISTS (SELECT 1 FROM produksi_retur_shift s WHERE s.produksi_retur_header_id=p.id AND s.tgl_produksi BETWEEN ? AND ?)
+       OR (NOT EXISTS (SELECT 1 FROM produksi_retur_shift s WHERE s.produksi_retur_header_id=p.id)
+           AND COALESCE(p.tgl_produksi, p.tgl_tindakan) BETWEEN ? AND ?)
     ORDER BY p.tgl_produksi ASC, p.id ASC");
-$stmt->execute([$dari, $sampai]);
+$stmt->execute([$dari, $sampai, $dari, $sampai]);
 $headerRows = $stmt->fetchAll();
 
 $rows = [];
+$shiftStmt = $pdo->prepare('SELECT * FROM produksi_retur_shift WHERE produksi_retur_header_id=? ORDER BY urut,id');
 foreach ($headerRows as $h) {
     $d = $pdo->prepare('SELECT ukuran, jumlah, satuan, penyebab_retur, tindakan FROM produksi_retur_detail WHERE produksi_retur_header_id=? ORDER BY id');
     $d->execute([(int) $h['id']]);
@@ -31,11 +35,13 @@ foreach ($headerRows as $h) {
     if (!$items) {
         $items = [['ukuran' => '-', 'jumlah' => 0, 'satuan' => '-', 'penyebab_retur' => '', 'tindakan' => '']];
     }
-    $rows[] = ['header' => $h, 'items' => $items];
+    $shiftStmt->execute([(int) $h['id']]);
+    $shifts = $shiftStmt->fetchAll() ?: [$h];
+    $rows[] = ['header' => $h, 'items' => $items, 'shifts' => $shifts];
 }
 
 $kolom = ['No','Customer','No SJ','Status','Tgl Produksi','Shift','No Mesin','Operator','Mandor','Kabag',
-          'Nama QC','Bruto','Bobin','Netto','Tgl Tindakan','Jenis Penyelesaian','Keterangan',
+          'QC','Bruto','Bobin','Netto','Tgl Tindakan','Jenis Penyelesaian','Keterangan','Kategori',
           'Ukuran','Jumlah','Satuan','Penyebab Retur','User Created'];
 
 function val_tgl($v): string { return $v ? date('d-M-y', strtotime((string) $v)) : '-'; }
@@ -50,6 +56,42 @@ function val_jenis(array $h): string
     return $j !== '' ? ucfirst($j) : '-';
 }
 
+// Render yang sama untuk layar, cetak, dan Excel: tidak ada perkalian item x shift.
+function render_produksi_rows(array $rows): void {
+    $cell = static function ($value, int $span = 1, bool $first = false): void {
+        echo '<td' . ($span > 1 ? ' rowspan="' . $span . '"' : '')
+            . ' style="vertical-align:middle;border:1px solid #333;'
+            . ($first ? 'border-top:2px solid #333;' : '') . '">'
+            . htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8') . '</td>';
+    };
+    foreach ($rows as $index => $row) {
+        $h = $row['header']; $items = $row['items']; $shifts = $row['shifts'];
+        $ns = count($shifts); $ni = count($items); $n = max($ns, $ni);
+        for ($i=0; $i<$n; $i++) {
+            $first = $i === 0;
+            echo '<tr' . ($first ? ' class="retur-group-start"' : '') . '>';
+            if ($first) {
+                foreach ([$index+1, $h['customer'], $h['no_sj'], strtoupper((string) $h['status'])] as $v) { $cell($v, $n, true); }
+            }
+            if ($i < $ns) {
+                $s = $shifts[$i]; $span = $i === $ns-1 ? $n-$i : 1;
+                foreach ([val_tgl($s['tgl_produksi']), $s['shift'] ? 'Shift '.$s['shift'] : '-', val_teks($s['no_mesin']),
+                    val_teks($s['nama_operator']), val_teks($s['nama_mandor']), val_teks($s['nama_kabag']), val_teks($s['nama_qc']),
+                    val_angka($s['bruto']), val_angka($s['bobin']), val_angka($s['netto'])] as $v) { $cell($v, $span, $first); }
+            }
+            if ($first) {
+                foreach ([val_tgl($h['tgl_tindakan']), val_jenis($h), val_teks($h['keterangan']), val_teks($h['kategori'])] as $v) { $cell($v, $n, true); }
+            }
+            if ($i < $ni) {
+                $it = $items[$i]; $span = $i === $ni-1 ? $n-$i : 1;
+                foreach ([val_teks($it['ukuran']), val_angka($it['jumlah']), val_teks($it['satuan']), val_teks($it['penyebab_retur'] ?: $it['tindakan'])] as $v) { $cell($v, $span, $first); }
+            }
+            if ($first) { $cell(user_nama($h['created_by']), $n, true); }
+            echo '</tr>';
+        }
+    }
+}
+
 if (($_GET['export'] ?? '') === 'excel') {
     header('Content-Type: application/vnd.ms-excel; charset=UTF-8');
     header('Content-Disposition: attachment; filename="laporan_produksi_' . date('Ymd') . '.xls"');
@@ -58,26 +100,7 @@ if (($_GET['export'] ?? '') === 'excel') {
     echo '<table border="1"><thead><tr>';
     foreach ($kolom as $k) { echo '<th>' . htmlspecialchars($k, ENT_QUOTES, 'UTF-8') . '</th>'; }
     echo '</tr></thead><tbody>';
-    $no = 1;
-    foreach ($rows as $row) {
-        $h = $row['header'];
-        foreach ($row['items'] as $it) {
-            $sel = $it['penyebab_retur'] ?: $it['tindakan'];
-            $data = [
-                $no, $h['customer'], $h['no_sj'], strtoupper((string) $h['status']),
-                val_tgl($h['tgl_produksi']), $h['shift'] ? 'Shift ' . $h['shift'] : '-', val_teks($h['no_mesin']),
-                val_teks($h['nama_operator']), val_teks($h['nama_mandor']), val_teks($h['nama_kabag']),
-                val_teks($h['nama_qc']), val_angka($h['bruto']), val_angka($h['bobin']), val_angka($h['netto']),
-                val_tgl($h['tgl_tindakan']), val_jenis($h), val_teks($h['keterangan']),
-                val_teks($it['ukuran']), val_angka($it['jumlah']), val_teks($it['satuan']), val_teks($sel),
-                user_nama($h['created_by']),
-            ];
-            echo '<tr>';
-            foreach ($data as $v) { echo '<td>' . htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8') . '</td>'; }
-            echo '</tr>';
-        }
-        $no++;
-    }
+    render_produksi_rows($rows);
     echo '</tbody></table>';
     exit;
 }
@@ -145,37 +168,7 @@ require __DIR__ . '/header.php';
           <table class="laporan-tabel" style="min-width:1900px">
             <thead><tr><?php foreach ($kolom as $k): ?><th><?= e($k) ?></th><?php endforeach; ?></tr></thead>
             <tbody>
-              <?php $no = 1; foreach ($rows as $row): ?>
-                <?php $h = $row['header']; $items = $row['items']; ?>
-                <?php foreach ($items as $it): ?>
-                  <?php $sel = $it['penyebab_retur'] ?: $it['tindakan']; ?>
-                  <tr>
-                    <td rowspan="<?= count($items) ?>"><?= $no ?></td>
-                    <td rowspan="<?= count($items) ?>"><?= e($h['customer']) ?></td>
-                    <td rowspan="<?= count($items) ?>"><?= e($h['no_sj']) ?></td>
-                    <td rowspan="<?= count($items) ?>"><?= strtoupper((string) $h['status']) ?></td>
-                    <td rowspan="<?= count($items) ?>"><?= val_tgl($h['tgl_produksi']) ?></td>
-                    <td rowspan="<?= count($items) ?>"><?= $h['shift'] ? 'Shift ' . e($h['shift']) : '-' ?></td>
-                    <td rowspan="<?= count($items) ?>"><?= e(val_teks($h['no_mesin'])) ?></td>
-                    <td rowspan="<?= count($items) ?>"><?= e(val_teks($h['nama_operator'])) ?></td>
-                    <td rowspan="<?= count($items) ?>"><?= e(val_teks($h['nama_mandor'])) ?></td>
-                    <td rowspan="<?= count($items) ?>"><?= e(val_teks($h['nama_kabag'])) ?></td>
-                    <td rowspan="<?= count($items) ?>"><?= e(val_teks($h['nama_qc'])) ?></td>
-                    <td rowspan="<?= count($items) ?>"><?= val_angka($h['bruto']) ?></td>
-                    <td rowspan="<?= count($items) ?>"><?= val_angka($h['bobin']) ?></td>
-                    <td rowspan="<?= count($items) ?>"><?= val_angka($h['netto']) ?></td>
-                    <td rowspan="<?= count($items) ?>"><?= val_tgl($h['tgl_tindakan']) ?></td>
-                    <td rowspan="<?= count($items) ?>"><?= e(val_jenis($h)) ?></td>
-                    <td rowspan="<?= count($items) ?>"><?= e(val_teks($h['keterangan'])) ?></td>
-                    <td><?= e(val_teks($it['ukuran'])) ?></td>
-                    <td><?= val_angka($it['jumlah']) ?></td>
-                    <td><?= e(val_teks($it['satuan'])) ?></td>
-                    <td><?= e(val_teks($sel)) ?></td>
-                    <td rowspan="<?= count($items) ?>"><?= e(user_nama($h['created_by'])) ?></td>
-                  </tr>
-                <?php endforeach; ?>
-                <?php $no++; ?>
-              <?php endforeach; ?>
+              <?php render_produksi_rows($rows); ?>
             </tbody>
           </table>
         </div>
