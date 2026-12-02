@@ -205,7 +205,27 @@ if ($act === 'form' && $id > 0) {
 }
 
 $statusSekarang = status_filter();
-$tabsStatus = status_tabs_dari(array_merge($list, $komplainRetur), $statusSekarang);
+// Hitung satu tiket per komplain, tanpa menghilangkan baris pada kedua card.
+// Retur mandiri tetap dihitung berdasarkan ID retur (namespace terpisah).
+$unikStatus = [];
+foreach ($komplainRetur as $k) {
+    $unikStatus['komplain:' . (int) $k['id']] = $k;
+}
+$unikRetur = [];
+foreach ($list as $r) {
+    $key = !empty($r['komplain_id'])
+        ? 'komplain:' . (int) $r['komplain_id']
+        : 'retur:' . (int) $r['id'];
+    // Prioritaskan status retur fisik. Jika ada beberapa retur terkait,
+    // tiket masih OPEN selama minimal satu retur fisik masih OPEN.
+    if (!isset($unikRetur[$key]) || status_is_open($r['status'])) {
+        $unikRetur[$key] = $r;
+    }
+}
+foreach ($unikRetur as $key => $r) {
+    $unikStatus[$key] = $r;
+}
+$tabsStatus = status_tabs_dari(array_values($unikStatus), $statusSekarang);
 $list = status_pisah($list, $statusSekarang);
 $komplainRetur = status_pisah($komplainRetur, $statusSekarang);
 
