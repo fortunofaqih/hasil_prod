@@ -30,6 +30,7 @@ $flash = get_flash();
   <link rel="stylesheet" href="<?= BASE_URL ?>library/bootstrap/css/bootstrap.min.css">
   <link rel="stylesheet" href="<?= BASE_URL ?>library/bootstrap-icons/bootstrap-icons.min.css">
   <link rel="stylesheet" href="<?= BASE_URL ?>css/app.css?v=14">
+  <link rel="stylesheet" href="<?= BASE_URL ?>css/global-loading.css?v=1">
 </head>
 <body>
 <header class="app-header sticky-top">
