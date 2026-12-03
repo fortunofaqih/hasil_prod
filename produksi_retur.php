@@ -572,8 +572,8 @@ require __DIR__ . '/header.php';
   <div class="page-heading"><div><h1>Retur Produksi</h1><div class="page-subtitle">Komplain retur dari marketing</div></div></div>
 
   <?= $tabsStatus ?>
-  <div class="card card-mcp">
-    <div class="card-header">Retur Keluhan Mutu dari Satpam &mdash; Info Bersama</div>
+<!--   <div class="card card-mcp">
+   <div class="card-header">Retur Keluhan Mutu dari Satpam &mdash; Info Bersama</div>
     <div class="card-body p-0">
       <?php if (!$returSemua): ?><div class="empty-state">Belum ada retur keluhan mutu dari satpam.</div>
       <?php else: ?>
@@ -587,7 +587,7 @@ require __DIR__ . '/header.php';
         </table></div>
       <?php endif; ?>
     </div>
-  </div>
+  </div>-->
 
   <div class="card card-mcp">
     <div class="card-header">Antrean Komplain No Retur - Dari Marketing</div>

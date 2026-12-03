@@ -16,6 +16,9 @@ if ($user) {
     );
     $stmt->execute([$user['role']]);
     $navMenus = $stmt->fetchAll();
+    if ($user['role'] === 'admin') {
+        $navMenus = [['nama'=>'Administrasi','route'=>'admin.php','icon'=>'bi-shield-lock']];
+    }
 }
 $flash = get_flash();
 ?>
@@ -36,7 +39,7 @@ $flash = get_flash();
 <header class="app-header sticky-top">
   <nav class="navbar navbar-expand-lg navbar-dark bg-mcp">
     <div class="container-fluid">
-      <a class="navbar-brand d-flex align-items-center gap-2" href="<?= BASE_URL ?>dashboard.php">
+      <a class="navbar-brand d-flex align-items-center gap-2" href="<?= BASE_URL ?><?= ($user['role'] ?? '') === 'admin' ? 'admin.php' : 'dashboard.php' ?>">
         <img class="navbar-logo" src="<?= BASE_URL ?>img/logo_mcp.png" alt="Logo PT. MCP" width="34" height="34">
         <span class="brand-text">PT. MCP <small>Hasil Produksi</small></span>
       </a>
