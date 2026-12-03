@@ -158,7 +158,7 @@ if ($act === 'form' && $id > 0) {
 }
 
 $statusSekarang = status_filter();
-$tabsStatus = status_tabs_dari(array_merge($list, $returMandiri, $returTerkait), $statusSekarang);
+$tabsStatus = status_tabs_dari(array_merge($list, $returMandiri), $statusSekarang);
 $list = status_pisah($list, $statusSekarang);
 $returMandiri = status_pisah($returMandiri, $statusSekarang);
 $returTerkait = status_pisah($returTerkait, $statusSekarang);
