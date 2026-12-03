@@ -41,7 +41,7 @@ foreach ($headerRows as $h) {
 }
 
 $kolom = ['No','Customer','No SJ','Status','Tgl Produksi','Shift','No Mesin','Operator','Mandor','Kabag',
-          'QC','Bruto','Bobin','Netto','Tgl Tindakan','Jenis Penyelesaian','Keterangan','Kategori',
+          'QC','Bruto','Bobin','Netto','Tgl Tindakan','Jenis Penyelesaian','Tindakan Perbaikan','Keterangan','Kategori',
           'Ukuran','Jumlah','Satuan','Penyebab Retur','User Created'];
 
 function val_tgl($v): string { return $v ? date('d-M-y', strtotime((string) $v)) : '-'; }
@@ -58,10 +58,11 @@ function val_jenis(array $h): string
 
 // Render yang sama untuk layar, cetak, dan Excel: tidak ada perkalian item x shift.
 function render_produksi_rows(array $rows): void {
-    $cell = static function ($value, int $span = 1, bool $first = false): void {
+    $cell = static function ($value, int $span = 1, bool $first = false, bool $longText = false): void {
         echo '<td' . ($span > 1 ? ' rowspan="' . $span . '"' : '')
             . ' style="vertical-align:middle;border:1px solid #333;'
-            . ($first ? 'border-top:2px solid #333;' : '') . '">'
+            . ($first ? 'border-top:2px solid #333;' : '')
+            . ($longText ? 'min-width:180px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;' : '') . '">'
             . htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8') . '</td>';
     };
     foreach ($rows as $index => $row) {
@@ -80,7 +81,9 @@ function render_produksi_rows(array $rows): void {
                     val_angka($s['bruto']), val_angka($s['bobin']), val_angka($s['netto'])] as $v) { $cell($v, $span, $first); }
             }
             if ($first) {
-                foreach ([val_tgl($h['tgl_tindakan']), val_jenis($h), val_teks($h['keterangan']), val_teks($h['kategori'])] as $v) { $cell($v, $n, true); }
+                foreach ([val_tgl($h['tgl_tindakan']), val_jenis($h)] as $v) { $cell($v, $n, true); }
+                $cell(val_teks($h['tindakan_perbaikan'] ?? ''), $n, true, true);
+                foreach ([val_teks($h['keterangan']), val_teks($h['kategori'])] as $v) { $cell($v, $n, true); }
             }
             if ($i < $ni) {
                 $it = $items[$i]; $span = $i === $ni-1 ? $n-$i : 1;
@@ -124,6 +127,7 @@ require __DIR__ . '/header.php';
     .card, .card-mcp { border: 0 !important; box-shadow: none !important; margin: 0 !important; }
     .card-body, .card-header { padding: 0 !important; border: 0 !important; background: #fff !important; }
     .laporan-tabel { min-width: 0 !important; table-layout: auto !important; }
+    .laporan-tabel td[style*='white-space:pre-wrap'] { min-width: 0 !important; }
     .laporan-tabel thead { display: table-header-group; }
     .laporan-tabel tr { break-inside: avoid; page-break-inside: avoid; }
   }
@@ -165,7 +169,7 @@ require __DIR__ . '/header.php';
       <?php else: ?>
         <div class="mobile-scroll-hint">Geser tabel ke samping untuk melihat kolom lain &rarr;</div>
         <div class="table-responsive-mcp">
-          <table class="laporan-tabel" style="min-width:1900px">
+          <table class="laporan-tabel" style="min-width:2080px">
             <thead><tr><?php foreach ($kolom as $k): ?><th><?= e($k) ?></th><?php endforeach; ?></tr></thead>
             <tbody>
               <?php render_produksi_rows($rows); ?>

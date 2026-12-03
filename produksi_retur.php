@@ -86,7 +86,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
     $komplainId = (int) post('komplain_id');
     $returId = (int) post('retur_id');
     $keterangan = post('keterangan');
+    $rawPerbaikan = $_POST['tindakan_perbaikan'] ?? '';
+    $tindakanPerbaikan = is_string($rawPerbaikan) ? trim($rawPerbaikan) : null;
     $balik = $returId > 0 ? 'produksi_retur.php?act=form&retur_id=' . $returId : 'produksi_retur.php?act=form&id=' . $komplainId;
+    if ($tindakanPerbaikan === null || strlen($tindakanPerbaikan) > 65535) {
+        set_flash('Tindakan Perbaikan tidak valid atau melebihi kapasitas penyimpanan (65.535 byte).', 'danger');
+        redirect($balik);
+    }
+    $tindakanPerbaikan = $tindakanPerbaikan === '' ? null : $tindakanPerbaikan;
     if ($keterangan === '') {
         set_flash('Keterangan Penyelesaian wajib diisi (termasuk keputusan/afalan bila ada).', 'danger');
         redirect($balik);
@@ -189,21 +196,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
             $bonLama = $pdo->query("SELECT bon_no, bon_at FROM produksi_retur_header WHERE id=$headId")->fetch();
             $bonNoPakai = $bonLama['bon_no'] ?: $bonNoBaru;
             $bonAtPakai = $bonLama['bon_at'] ?: $bonAtBaru;
-            $pdo->prepare("UPDATE produksi_retur_header SET tgl_tindakan=?, keterangan=?, jenis_selesai=?, jenis_selesai_lain=?,
+            $pdo->prepare("UPDATE produksi_retur_header SET tgl_tindakan=?, keterangan=?, jenis_selesai=?, jenis_selesai_lain=?, tindakan_perbaikan=?,
                            tgl_produksi=?, shift=?, no_mesin=?, nama_operator=?, nama_mandor=?, nama_kabag=?, nama_qc=?,
                            bruto=?, bobin=?, netto=?, bon_no=?, bon_at=?, status='closed', modified_by=?, modified_at=? WHERE id=?")
-                ->execute([post('tgl_tindakan'), $keterangan, $jenisSelesai, $jenisSelesaiLain, $tglProduksi, $shift, $noMesin,
+                ->execute([post('tgl_tindakan'), $keterangan, $jenisSelesai, $jenisSelesaiLain, $tindakanPerbaikan, $tglProduksi, $shift, $noMesin,
                     $namaOperator, $namaMandor, $namaKabag, $namaQc, (float) $bruto, (float) $bobin, (float) $netto,
                     $bonNoPakai, $bonAtPakai, user_id(), date('Y-m-d H:i:s'), $headId]);
             $pdo->prepare('DELETE FROM produksi_retur_detail WHERE produksi_retur_header_id=?')->execute([$headId]);
         } else {
             $pdo->prepare('INSERT INTO produksi_retur_header
-                (komplain_id, retur_id, tgl_tindakan, keterangan, jenis_selesai, jenis_selesai_lain, tgl_produksi, shift, no_mesin,
+                (komplain_id, retur_id, tgl_tindakan, keterangan, jenis_selesai, jenis_selesai_lain, tindakan_perbaikan, tgl_produksi, shift, no_mesin,
                  nama_operator, nama_mandor, nama_kabag, nama_qc, bruto, bobin, netto, bon_no, bon_at,
                  status, created_by, modified_by, created_at, modified_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,\'closed\',?,?,NOW(),NOW())')
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,\'closed\',?,?,NOW(),NOW())')
                 ->execute([$komplainId > 0 ? $komplainId : null, $returId > 0 ? $returId : null,
-                    post('tgl_tindakan'), $keterangan, $jenisSelesai, $jenisSelesaiLain, $tglProduksi, $shift, $noMesin,
+                    post('tgl_tindakan'), $keterangan, $jenisSelesai, $jenisSelesaiLain, $tindakanPerbaikan, $tglProduksi, $shift, $noMesin,
                     $namaOperator, $namaMandor, $namaKabag, $namaQc, (float) $bruto, (float) $bobin, (float) $netto,
                     $bonNoBaru, $bonAtBaru, user_id(), user_id()]);
             $headId = (int) $pdo->lastInsertId();
@@ -526,6 +533,11 @@ require __DIR__ . '/header.php';
           <label class="form-label">Keterangan Jenis Penyelesaian Other <span class="text-danger">*</span></label>
           <input class="form-control" name="jenis_selesai_lain" id="jenis_selesai_lain" maxlength="100"
                  placeholder="Contoh: dibuang" value="<?= e($head['jenis_selesai_lain'] ?? '') ?>">
+        </div>
+        <div class="mb-3">
+          <label class="form-label" for="tindakan_perbaikan">Tindakan Perbaikan</label>
+          <textarea class="form-control" name="tindakan_perbaikan" id="tindakan_perbaikan" rows="6"
+                    placeholder="Jelaskan tindakan perbaikan yang dilakukan dan langkah pencegahan agar masalah tidak terulang."><?= e($head['tindakan_perbaikan'] ?? '') ?></textarea>
         </div>
         <div class="mb-3"><label class="form-label">Keterangan (STOKAN/lainnya) <span class="text-danger">*</span></label>
           <textarea class="form-control" name="keterangan" rows="4" required

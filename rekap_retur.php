@@ -1,0 +1,547 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__ . '/config/functions.php';
+$user = require_login(['admin', 'manager']);
+$pdo = db();
+$rekapTabs = ['marketing'=>'Marketing','satpam'=>'Satpam','produksi'=>'Produksi','gudang'=>'Gudang'];
+$tab = (string) ($_GET['tab'] ?? 'marketing');
+if (!isset($rekapTabs[$tab])) { $tab = 'marketing'; }
+function rekap_date($v, string $default): string {
+    if (!is_string($v) || !preg_match('/^\d{4}-\d{2}-\d{2}$/D', $v)) return $default;
+    [$y,$m,$d] = array_map('intval', explode('-', $v));
+    return checkdate($m,$d,$y) ? $v : $default;
+}
+$dari = rekap_date($_GET['dari'] ?? null, date('Y-m-01'));
+$sampai = rekap_date($_GET['sampai'] ?? null, date('Y-m-d'));
+if ($dari > $sampai) { [$dari,$sampai] = [$sampai,$dari]; }
+if ($tab === 'satpam') {
+$stmt = $pdo->prepare('SELECT r.* FROM retur_header r WHERE r.tgl_kembali BETWEEN ? AND ? ORDER BY r.tgl_kembali ASC, r.id ASC');
+$stmt->execute([$dari, $sampai]);
+$rows = $stmt->fetchAll();
+
+$items = [];
+foreach ($rows as $r) {
+    $d = $pdo->prepare('SELECT ukuran, jumlah, satuan, keterangan FROM retur_detail WHERE retur_header_id=? ORDER BY id');
+    $d->execute([(int) $r['id']]);
+    $items[(int) $r['id']] = $d->fetchAll();
+}
+
+$totalItem = 0;
+foreach ($items as $arr) { $totalItem += count($arr); }
+
+$pageTitle = 'Rekap Retur';
+require __DIR__ . '/header.php';
+?>
+<style>
+  @page { size: A4 landscape; margin: 14mm 12mm; }
+  .laporan-kop { text-align: center; margin-bottom: 14px; }
+  .laporan-kop h1 { font-size: 18pt; margin: 0; }
+  .laporan-kop .sub { font-size: 10pt; }
+  .laporan-tabel { width: 100%; min-width: 1180px; border-collapse: collapse; }
+  .laporan-tabel th, .laporan-tabel td { border: 1px solid #333; padding: 4px 5px; vertical-align: top; font-size: 9pt; overflow-wrap: anywhere; }
+  .laporan-tabel thead th { background: #e9ecef; font-weight: 700; }
+  .laporan-ringkas { margin-top: 10px; font-size: 10pt; }
+  @media print {
+    body { background: #fff !important; }
+    .app-header, .app-footer, .no-print, .page-heading { display: none !important; }
+    .card, .card-mcp { border: 0 !important; box-shadow: none !important; margin: 0 !important; }
+    .card-body, .card-header { padding: 0 !important; border: 0 !important; background: #fff !important; }
+    .laporan-tabel { width: 100% !important; min-width: 0 !important; table-layout: fixed !important; }
+    .table-responsive-mcp { overflow: visible !important; width: 100% !important; max-width: none !important; }
+    .mobile-scroll-hint { display: none !important; }
+    .laporan-tabel th, .laporan-tabel td { overflow-wrap: break-word !important; word-break: normal !important; white-space: normal !important; }
+    .laporan-tabel thead th { white-space: nowrap !important; }
+    .laporan-tabel thead { display: table-header-group; }
+    .laporan-tabel tr { break-inside: avoid; page-break-inside: avoid; }
+    .laporan-kop { margin-bottom: 8px; }
+  }
+</style>
+
+<section>
+<div class="no-print mb-3">
+  <h1>Rekap Retur</h1>
+  <div class="page-subtitle">Laporan per departemen berdasarkan periode</div>
+  <ul class="nav nav-tabs flex-nowrap overflow-auto mt-3">
+  <?php foreach ($rekapTabs as $key => $label): ?>
+    <li class="nav-item"><a class="nav-link <?= $tab === $key ? 'active' : '' ?>" href="?<?= e(http_build_query(['tab'=>$key,'dari'=>$dari,'sampai'=>$sampai])) ?>"><?= e($label) ?></a></li>
+  <?php endforeach; ?>
+  </ul>
+</div>
+
+  <div class="page-heading no-print">
+    <div>
+      <h1>Laporan Barang Kembalian</h1>
+      <div class="page-subtitle">Cetak laporan harian satpam berdasarkan tanggal barang kembali</div>
+    </div>
+    <a class="btn btn-outline-secondary" href="<?= BASE_URL ?>laporan_retur.php">&larr; Kembali</a>
+  </div>
+
+  <div class="card card-mcp no-print">
+    <div class="card-header">Filter Periode</div>
+    <div class="card-body">
+      <form method="get" action="" class="row g-3 align-items-end">
+        <input type="hidden" name="tab" value="<?= e($tab) ?>">
+        <div class="col-12 col-md-4">
+          <label class="form-label">Start date</label>
+          <input type="date" class="form-control" name="dari" value="<?= e($dari) ?>" required>
+        </div>
+        <div class="col-12 col-md-4">
+          <label class="form-label">End date</label>
+          <input type="date" class="form-control" name="sampai" value="<?= e($sampai) ?>" required>
+        </div>
+        <div class="col-12 col-md-4 d-flex flex-wrap gap-2">
+          <button type="submit" class="btn btn-primary">Tampilkan</button>
+          <button type="button" class="btn btn-success" onclick="window.print()"><i class="bi bi-printer"></i> Cetak</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="card card-mcp">
+    <div class="card-body">
+      <div class="laporan-kop">
+        <h1>Laporan Barang Kembalian</h1>
+        <div class="sub">Periode: <?= e(format_tanggal($dari)) ?> s/d <?= e(format_tanggal($sampai)) ?></div>
+        <div class="sub">Dicetak oleh: <?= e($user['nama'] ?? '-') ?> &middot; <?= e(format_waktu(date('Y-m-d H:i:s'))) ?></div>
+      </div>
+
+      <?php if (!$rows): ?>
+        <div class="empty-state">Tidak ada barang kembalian pada periode ini.</div>
+      <?php else: ?>
+        <div class="mobile-scroll-hint">Geser tabel ke samping untuk melihat kolom lain &rarr;</div>
+        <div class="table-responsive-mcp">
+          <table class="laporan-tabel">
+            <thead>
+              <tr>
+                <th style="width:4%">No</th>
+                <th style="width:9%">No SJ</th>
+                <th style="width:9%">Nopol</th>
+                <th style="width:9%">Sopir</th>
+                <th style="width:8%">Jam Masuk</th>
+                <th style="width:12%">Customer</th>
+                <th style="width:12%">Alasan</th>
+                <th style="width:13%">Item</th>
+                <th style="width:6%">Jumlah</th>
+                <th style="width:6%">Satuan</th>
+                <th style="width:12%">Keterangan</th>
+              </tr>
+            </thead>
+            <tbody>
+              <?php $no = 1; foreach ($rows as $r): ?>
+                <?php $det = $items[(int) $r['id']] ?: [['ukuran' => '-', 'jumlah' => '-', 'satuan' => '-', 'keterangan' => '-']]; ?>
+                <?php foreach ($det as $i => $d): ?>
+                  <tr>
+                    <?php if ($i === 0): ?>
+                      <td rowspan="<?= count($det) ?>"><?= $no ?></td>
+                      <td rowspan="<?= count($det) ?>"><?= e($r['no_sj']) ?></td>
+                      <td rowspan="<?= count($det) ?>"><?= e($r['nopol']) ?></td>
+                      <td rowspan="<?= count($det) ?>"><?= e($r['nama_sopir']) ?></td>
+                      <td rowspan="<?= count($det) ?>"><?= e(!empty($r['jam_masuk_mobil']) ? substr((string) $r['jam_masuk_mobil'], 0, 5) : '-') ?></td>
+                      <td rowspan="<?= count($det) ?>"><?= e($r['customer']) ?></td>
+                      <td rowspan="<?= count($det) ?>"><?= e(alasan_teks($r['alasan'], $r['alasan_lain'] ?? '')) ?></td>
+                    <?php endif; ?>
+                    <td><?= e($d['ukuran']) ?></td>
+                    <td><?= e(format_angka($d['jumlah'])) ?></td>
+                    <td><?= e($d['satuan']) ?></td>
+                    <td><?= e($d['keterangan']) ?></td>
+                  </tr>
+                <?php endforeach; ?>
+                <?php $no++; ?>
+              <?php endforeach; ?>
+            </tbody>
+          </table>
+        </div>
+        <div class="laporan-ringkas">
+          <strong>Total retur:</strong> <?= count($rows) ?> &nbsp;|&nbsp; <strong>Total item:</strong> <?= $totalItem ?>
+        </div>
+      <?php endif; ?>
+    </div>
+  </div>
+</section>
+<?php require __DIR__ . '/footer.php'; return; }
+
+if ($tab === 'produksi') {
+$stmt = $pdo->prepare("SELECT p.*,
+    COALESCE(k.customer, r.customer) AS customer,
+    COALESCE(k.no_sj, r.no_sj) AS no_sj,
+    COALESCE(k.no_komplain, r.no_retur) AS no_ref,
+    k.kategori AS kategori
+    FROM produksi_retur_header p
+    LEFT JOIN komplain_header k ON k.id=p.komplain_id
+    LEFT JOIN retur_header r ON r.id=p.retur_id
+    WHERE EXISTS (SELECT 1 FROM produksi_retur_shift s WHERE s.produksi_retur_header_id=p.id AND s.tgl_produksi BETWEEN ? AND ?)
+       OR (NOT EXISTS (SELECT 1 FROM produksi_retur_shift s WHERE s.produksi_retur_header_id=p.id)
+           AND COALESCE(p.tgl_produksi, p.tgl_tindakan) BETWEEN ? AND ?)
+    ORDER BY p.tgl_produksi ASC, p.id ASC");
+$stmt->execute([$dari, $sampai, $dari, $sampai]);
+$headerRows = $stmt->fetchAll();
+
+$rows = [];
+$shiftStmt = $pdo->prepare('SELECT * FROM produksi_retur_shift WHERE produksi_retur_header_id=? ORDER BY urut,id');
+foreach ($headerRows as $h) {
+    $d = $pdo->prepare('SELECT ukuran, jumlah, satuan, penyebab_retur, tindakan FROM produksi_retur_detail WHERE produksi_retur_header_id=? ORDER BY id');
+    $d->execute([(int) $h['id']]);
+    $items = $d->fetchAll();
+    if (!$items) {
+        $items = [['ukuran' => '-', 'jumlah' => 0, 'satuan' => '-', 'penyebab_retur' => '', 'tindakan' => '']];
+    }
+    $shiftStmt->execute([(int) $h['id']]);
+    $shifts = $shiftStmt->fetchAll() ?: [$h];
+    $rows[] = ['header' => $h, 'items' => $items, 'shifts' => $shifts];
+}
+
+$kolom = ['No','Customer','No SJ','Status','Tgl Produksi','Shift','No Mesin','Operator','Mandor','Kabag',
+          'QC','Bruto','Bobin','Netto','Tgl Tindakan','Jenis Penyelesaian','Keterangan','Kategori',
+          'Ukuran','Jumlah','Satuan','Penyebab Retur','User Created'];
+
+function val_tgl($v): string { return $v ? date('d-M-y', strtotime((string) $v)) : '-'; }
+function val_angka($v): string { return number_format((float) $v, 2, ',', '.'); }
+function val_teks($v): string { return trim((string) $v) !== '' ? (string) $v : '-'; }
+function val_jenis(array $h): string
+{
+    $j = strtolower((string) ($h['jenis_selesai'] ?? ''));
+    if ($j === 'other') {
+        return strtoupper(trim((string) ($h['jenis_selesai_lain'] ?? '')) ?: 'OTHER');
+    }
+    return $j !== '' ? ucfirst($j) : '-';
+}
+
+// Render yang sama untuk layar, cetak, dan Excel: tidak ada perkalian item x shift.
+function render_produksi_rows(array $rows): void {
+    $cell = static function ($value, int $span = 1, bool $first = false): void {
+        echo '<td' . ($span > 1 ? ' rowspan="' . $span . '"' : '')
+            . ' style="vertical-align:middle;border:1px solid #333;'
+            . ($first ? 'border-top:2px solid #333;' : '') . '">'
+            . htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8') . '</td>';
+    };
+    foreach ($rows as $index => $row) {
+        $h = $row['header']; $items = $row['items']; $shifts = $row['shifts'];
+        $ns = count($shifts); $ni = count($items); $n = max($ns, $ni);
+        for ($i=0; $i<$n; $i++) {
+            $first = $i === 0;
+            echo '<tr' . ($first ? ' class="retur-group-start"' : '') . '>';
+            if ($first) {
+                foreach ([$index+1, $h['customer'], $h['no_sj'], strtoupper((string) $h['status'])] as $v) { $cell($v, $n, true); }
+            }
+            if ($i < $ns) {
+                $s = $shifts[$i]; $span = $i === $ns-1 ? $n-$i : 1;
+                foreach ([val_tgl($s['tgl_produksi']), $s['shift'] ? 'Shift '.$s['shift'] : '-', val_teks($s['no_mesin']),
+                    val_teks($s['nama_operator']), val_teks($s['nama_mandor']), val_teks($s['nama_kabag']), val_teks($s['nama_qc']),
+                    val_angka($s['bruto']), val_angka($s['bobin']), val_angka($s['netto'])] as $v) { $cell($v, $span, $first); }
+            }
+            if ($first) {
+                foreach ([val_tgl($h['tgl_tindakan']), val_jenis($h), val_teks($h['keterangan']), val_teks($h['kategori'])] as $v) { $cell($v, $n, true); }
+            }
+            if ($i < $ni) {
+                $it = $items[$i]; $span = $i === $ni-1 ? $n-$i : 1;
+                foreach ([val_teks($it['ukuran']), val_angka($it['jumlah']), val_teks($it['satuan']), val_teks($it['penyebab_retur'] ?: $it['tindakan'])] as $v) { $cell($v, $span, $first); }
+            }
+            if ($first) { $cell(user_nama($h['created_by']), $n, true); }
+            echo '</tr>';
+        }
+    }
+}
+
+if (($_GET['export'] ?? '') === 'excel') {
+    header('Content-Type: application/vnd.ms-excel; charset=UTF-8');
+    header('Content-Disposition: attachment; filename="laporan_produksi_' . date('Ymd') . '.xls"');
+    header('Pragma: no-cache');
+    echo "\xEF\xBB\xBF";
+    echo '<table border="1"><thead><tr>';
+    foreach ($kolom as $k) { echo '<th>' . htmlspecialchars($k, ENT_QUOTES, 'UTF-8') . '</th>'; }
+    echo '</tr></thead><tbody>';
+    render_produksi_rows($rows);
+    echo '</tbody></table>';
+    exit;
+}
+
+$pageTitle = 'Rekap Retur';
+require __DIR__ . '/header.php';
+?>
+<style>
+  @page { size: 330mm 210mm; margin: 10mm; }
+  .laporan-kop { text-align: center; margin-bottom: 12px; }
+  .laporan-kop h1 { font-size: 16pt; margin: 0; }
+  .laporan-kop .sub { font-size: 10pt; }
+  .laporan-tabel { width: 100%; border-collapse: collapse; }
+  .laporan-tabel th, .laporan-tabel td { border: 1px solid #333; padding: 3px 4px; vertical-align: top; font-size: 9pt; }
+  .laporan-tabel thead th { background: #e9ecef; font-weight: 700; text-align: center; }
+  .laporan-ringkas { margin-top: 10px; font-size: 10pt; }
+  @media print {
+    body { background: #fff !important; }
+    .app-header, .app-footer, .no-print, .page-heading { display: none !important; }
+    .table-responsive-mcp { overflow: visible !important; }
+    .card, .card-mcp { border: 0 !important; box-shadow: none !important; margin: 0 !important; }
+    .card-body, .card-header { padding: 0 !important; border: 0 !important; background: #fff !important; }
+    .laporan-tabel { min-width: 0 !important; table-layout: auto !important; }
+    .laporan-tabel thead { display: table-header-group; }
+    .laporan-tabel tr { break-inside: avoid; page-break-inside: avoid; }
+  }
+</style>
+
+<section>
+<div class="no-print mb-3">
+  <h1>Rekap Retur</h1>
+  <div class="page-subtitle">Laporan per departemen berdasarkan periode</div>
+  <ul class="nav nav-tabs flex-nowrap overflow-auto mt-3">
+  <?php foreach ($rekapTabs as $key => $label): ?>
+    <li class="nav-item"><a class="nav-link <?= $tab === $key ? 'active' : '' ?>" href="?<?= e(http_build_query(['tab'=>$key,'dari'=>$dari,'sampai'=>$sampai])) ?>"><?= e($label) ?></a></li>
+  <?php endforeach; ?>
+  </ul>
+</div>
+
+  <div class="page-heading no-print">
+    <div><h1>Cetak Laporan Produksi Retur</h1><div class="page-subtitle">Laporan tindak lanjut produksi &amp; BON</div></div>
+  </div>
+
+  <div class="card card-mcp no-print">
+    <div class="card-header">Filter Periode</div>
+    <div class="card-body">
+      <form method="get" action="" class="row g-3 align-items-end">
+        <input type="hidden" name="tab" value="<?= e($tab) ?>">
+        <div class="col-12 col-md-3"><label class="form-label">Start date</label>
+          <input type="date" class="form-control" name="dari" value="<?= e($dari) ?>" required></div>
+        <div class="col-12 col-md-3"><label class="form-label">End date</label>
+          <input type="date" class="form-control" name="sampai" value="<?= e($sampai) ?>" required></div>
+        <div class="col-12 col-md-6 d-flex flex-wrap gap-2">
+          <button type="submit" class="btn btn-primary">Tampilkan</button>
+          <button type="button" class="btn btn-success" onclick="window.print()"><i class="bi bi-printer"></i> Cetak PDF</button>
+          <a class="btn btn-outline-primary" href="<?= BASE_URL ?>rekap_retur.php?tab=produksi&export=excel&dari=<?= e($dari) ?>&sampai=<?= e($sampai) ?>">
+            <i class="bi bi-file-earmark-excel"></i> Export Excel</a>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="card card-mcp">
+    <div class="card-body">
+      <div class="laporan-kop">
+        <h1>Laporan Produksi Retur</h1>
+        <div class="sub">Periode: <?= e(format_tanggal($dari)) ?> s/d <?= e(format_tanggal($sampai)) ?></div>
+        <div class="sub">Dicetak oleh: <?= e($user['nama'] ?? '-') ?> &middot; <?= e(format_waktu(date('Y-m-d H:i:s'))) ?></div>
+      </div>
+
+      <?php if (!$rows): ?>
+        <div class="empty-state">Tidak ada data produksi pada periode ini.</div>
+      <?php else: ?>
+        <div class="mobile-scroll-hint">Geser tabel ke samping untuk melihat kolom lain &rarr;</div>
+        <div class="table-responsive-mcp">
+          <table class="laporan-tabel" style="min-width:1900px">
+            <thead><tr><?php foreach ($kolom as $k): ?><th><?= e($k) ?></th><?php endforeach; ?></tr></thead>
+            <tbody>
+              <?php render_produksi_rows($rows); ?>
+            </tbody>
+          </table>
+        </div>
+        <div class="laporan-ringkas"><strong>Total data produksi:</strong> <?= count($rows) ?></div>
+      <?php endif; ?>
+    </div>
+  </div>
+</section>
+<?php require __DIR__ . '/footer.php'; return; }
+
+if ($tab === 'gudang') {
+$stmt = $pdo->prepare("SELECT r.*, k.created_by AS marketing_by, k.created_at AS marketing_at,
+                      (SELECT CASE p.jenis_selesai
+                          WHEN 'revisi' THEN 'Revisi'
+                          WHEN 'afal' THEN 'Afal'
+                          WHEN 'masuk stok' THEN 'Masuk Stok'
+                          WHEN 'other' THEN COALESCE(NULLIF(TRIM(p.jenis_selesai_lain), ''), 'Other')
+                          ELSE NULL END
+                        FROM produksi_retur_header p
+                        WHERE p.status='closed' AND (p.retur_id=r.id OR
+                            (p.retur_id IS NULL AND r.komplain_id IS NOT NULL AND p.komplain_id=r.komplain_id))
+                        ORDER BY CASE WHEN p.retur_id=r.id THEN 0 ELSE 1 END, p.id DESC LIMIT 1) AS jenis_penyelesaian_produksi,
+                      (SELECT d.tindakan FROM retur_tindakan_header h JOIN retur_tindakan_detail d ON d.retur_tindakan_header_id=h.id WHERE h.retur_id=r.id ORDER BY h.id DESC LIMIT 1) AS tindakan_gudang,
+                      (SELECT h.created_by FROM retur_tindakan_header h WHERE h.retur_id=r.id ORDER BY h.id DESC LIMIT 1) AS tindakan_by,
+                      (SELECT h.created_by FROM gudang_retur_header h WHERE h.retur_id=r.id ORDER BY h.id DESC LIMIT 1) AS gudang_by
+                      FROM retur_header r LEFT JOIN komplain_header k ON k.id=r.komplain_id
+                      WHERE r.tgl_kembali BETWEEN ? AND ? ORDER BY r.tgl_kembali ASC, r.id ASC");
+$stmt->execute([$dari, $sampai]);
+$rows = $stmt->fetchAll();
+
+$pageTitle = 'Rekap Retur';
+require __DIR__ . '/header.php';
+?>
+<style>
+  @page { size: A4 landscape; margin: 12mm 14mm; }
+  .laporan-kop { text-align: center; margin-bottom: 14px; }
+  .laporan-kop h1 { font-size: 18pt; margin: 0; }
+  .laporan-kop .sub { font-size: 10pt; }
+  .laporan-tabel { width: 100%; min-width: 1400px; border-collapse: collapse; table-layout: fixed; }
+  .laporan-tabel th, .laporan-tabel td { border: 1px solid #333; padding: 4px 5px; vertical-align: top; font-size: 11pt; white-space: normal; overflow-wrap: break-word; word-break: normal; hyphens: auto; }
+  .laporan-tabel thead th { background: #e9ecef; font-weight: 700; }
+  .laporan-tabel .status-cell { font-size: 8pt !important; white-space: nowrap !important; }
+  .laporan-ringkas { margin-top: 10px; font-size: 10pt; }
+  @media print {
+    body { background: #fff !important; }
+    .app-header, .app-footer, .no-print, .page-heading { display: none !important; }
+    .table-responsive-mcp { overflow: visible !important; }
+    .card, .card-mcp { border: 0 !important; box-shadow: none !important; margin: 0 !important; }
+    .card-body, .card-header { padding: 0 !important; border: 0 !important; background: #fff !important; }
+    .laporan-tabel { table-layout: fixed !important; width: 100% !important; min-width: 0 !important; }
+    .laporan-tabel th, .laporan-tabel td { white-space: normal !important; overflow-wrap: break-word !important; word-break: normal !important; hyphens: auto; }
+    .laporan-tabel thead th { font-size: 11pt !important; }
+    .laporan-tabel thead { display: table-header-group; }
+    .laporan-tabel tr { break-inside: avoid; page-break-inside: avoid; }
+    .laporan-kop { margin-bottom: 8px; }
+  }
+</style>
+
+<section>
+<div class="no-print mb-3">
+  <h1>Rekap Retur</h1>
+  <div class="page-subtitle">Laporan per departemen berdasarkan periode</div>
+  <ul class="nav nav-tabs flex-nowrap overflow-auto mt-3">
+  <?php foreach ($rekapTabs as $key => $label): ?>
+    <li class="nav-item"><a class="nav-link <?= $tab === $key ? 'active' : '' ?>" href="?<?= e(http_build_query(['tab'=>$key,'dari'=>$dari,'sampai'=>$sampai])) ?>"><?= e($label) ?></a></li>
+  <?php endforeach; ?>
+  </ul>
+</div>
+
+  <div class="page-heading no-print">
+    <div>
+      <h1>Cetak Laporan Retur Gudang</h1>
+      <div class="page-subtitle">Laporan barang kembalian dan hasil pemeriksaan gudang</div>
+    </div>
+  </div>
+
+  <div class="card card-mcp no-print">
+    <div class="card-header">Filter Periode</div>
+    <div class="card-body">
+      <form method="get" action="" class="row g-3 align-items-end">
+        <input type="hidden" name="tab" value="<?= e($tab) ?>">
+        <div class="col-12 col-md-4">
+          <label class="form-label">Start date</label>
+          <input type="date" class="form-control" name="dari" value="<?= e($dari) ?>" required>
+        </div>
+        <div class="col-12 col-md-4">
+          <label class="form-label">End date</label>
+          <input type="date" class="form-control" name="sampai" value="<?= e($sampai) ?>" required>
+        </div>
+        <div class="col-12 col-md-4 d-flex flex-wrap gap-2">
+          <button type="submit" class="btn btn-primary">Tampilkan</button>
+          <button type="button" class="btn btn-success" onclick="window.print()"><i class="bi bi-printer"></i> Cetak</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="card card-mcp">
+    <div class="card-body">
+      <div class="laporan-kop">
+        <h1>Laporan Retur Gudang</h1>
+        <div class="sub">Periode: <?= e(format_tanggal($dari)) ?> s/d <?= e(format_tanggal($sampai)) ?></div>
+        <div class="sub">Dicetak oleh: <?= e($user['nama'] ?? '-') ?> &middot; <?= e(format_waktu(date('Y-m-d H:i:s'))) ?></div>
+      </div>
+
+      <?php if (!$rows): ?>
+        <div class="empty-state">Tidak ada retur pada periode ini.</div>
+      <?php else: ?>
+        <div class="mobile-scroll-hint">Geser tabel ke samping untuk melihat kolom lain &rarr;</div>
+          <div class="table-responsive-mcp">
+          <table class="laporan-tabel">
+            <thead>
+              <tr>
+                <th style="width:4%">No</th>
+                <th style="width:6%">No SJ</th>
+                <th style="width:9%">Customer</th>
+                <th style="width:9%">Dicatat marketing</th>
+                <th style="width:9%">Dicatat satpam</th>
+                <th style="width:7%">Alasan satpam</th>
+                <th style="width:8%">Hasil cek gudang</th>
+                <th style="width:8%">Ket. produksi</th>
+                <th style="width:9%">Tindakan Gudang</th>
+                <th style="width:12%">Item</th>
+                <th style="width:8%">Status</th>
+                <th style="width:7%">User Created</th>
+              </tr>
+            </thead>
+            <tbody>
+              <?php $no = 1; foreach ($rows as $r): ?>
+                <tr>
+                  <td><?= $no ?></td>
+                  <td><?= e($r['no_sj']) ?></td>
+                  <td><?= e($r['customer']) ?></td>
+                  <td class="small"><?= $r['marketing_by'] ? e(user_nama($r['marketing_by'])) : '-' ?></td>
+                  <td class="small">
+                    <?= e(user_nama($r['created_by'])) ?><br>
+                    <span class="text-mute"><?= e(format_waktu($r['created_at'])) ?></span>
+                  </td>
+                  <td><?= e(alasan_teks($r['alasan'], $r['alasan_lain'] ?? '')) ?></td>
+                  <td><?= $r['asal_usul'] ? e(ucfirst((string) $r['asal_usul'])) : '-' ?></td>
+                  <td class="small">
+                    <?= e($r['jenis_penyelesaian_produksi'] ?: '-') ?>
+                    <?php if (!empty($r['produksi_selesai_by'])): ?>
+                      <br><span class="text-mute"><?= e(user_nama($r['produksi_selesai_by'])) ?> &middot; <?= e(format_waktu($r['produksi_selesai_at'])) ?></span>
+                    <?php endif; ?>
+                  </td>
+                  <td class="small"><?= e($r['tindakan_gudang'] ?: '-') ?></td>
+                  <td class="small"><?= e(ringkasan_item_lengkap((int) $r['id'])) ?></td>
+                  <td class="status-cell"><?= strtoupper((string) $r['status']) ?></td>
+                  <td class="small user-cell"><?= e($r['gudang_by'] ? user_nama($r['gudang_by']) : ($r['tindakan_by'] ? user_nama($r['tindakan_by']) : '-')) ?></td>
+                </tr>
+                <?php $no++; ?>
+              <?php endforeach; ?>
+            </tbody>
+          </table>
+        </div>
+        <div class="laporan-ringkas"><strong>Total retur:</strong> <?= count($rows) ?></div>
+      <?php endif; ?>
+    </div>
+  </div>
+</section>
+<?php require __DIR__ . '/footer.php'; return; }
+
+// Marketing: reconstructed from README and current database schema.
+$jenis = ($_GET['jenis'] ?? 'retur') === 'komplain_saja' ? 'komplain_saja' : 'retur';
+$stmt = $pdo->prepare("SELECT k.*,
+ (SELECT p.keterangan FROM produksi_retur_header p WHERE p.komplain_id=k.id ORDER BY p.id DESC LIMIT 1) AS penyelesaian_retur
+ FROM komplain_header k WHERE k.jenis=? AND k.tgl_komplain BETWEEN ? AND ? ORDER BY k.tgl_komplain,k.id");
+$stmt->execute([$jenis,$dari,$sampai]);
+$rows=$stmt->fetchAll();
+$detail=$pdo->prepare('SELECT ukuran,jumlah,jumlah_kg,satuan,keterangan FROM komplain_detail WHERE komplain_header_id=? ORDER BY id');
+$pageTitle='Rekap Retur'; require __DIR__.'/header.php';
+?>
+<style>
+@page {size:A4 landscape;margin:12mm;}
+.rekap-marketing {width:100%;min-width:1180px;border-collapse:collapse;}
+.rekap-marketing th,.rekap-marketing td {border:1px solid #333;padding:5px;vertical-align:top;overflow-wrap:anywhere;}
+.rekap-marketing th {background:#e9ecef;}
+@media print {.no-print,.app-header,.app-footer,.page-heading{display:none!important}.table-responsive-mcp{overflow:visible!important}.rekap-marketing{min-width:0;table-layout:fixed;font-size:10pt}.rekap-marketing thead{display:table-header-group}.rekap-marketing tr{break-inside:avoid}.card{border:0!important;box-shadow:none!important}.card-body{padding:0!important}}
+</style>
+<section>
+<div class="no-print mb-3">
+  <h1>Rekap Retur</h1>
+  <div class="page-subtitle">Laporan per departemen berdasarkan periode</div>
+  <ul class="nav nav-tabs flex-nowrap overflow-auto mt-3">
+  <?php foreach ($rekapTabs as $key => $label): ?>
+    <li class="nav-item"><a class="nav-link <?= $tab === $key ? 'active' : '' ?>" href="?<?= e(http_build_query(['tab'=>$key,'dari'=>$dari,'sampai'=>$sampai])) ?>"><?= e($label) ?></a></li>
+  <?php endforeach; ?>
+  </ul>
+</div>
+
+<div class="card card-mcp no-print"><div class="card-header">Filter Periode</div><div class="card-body">
+<form method="get" class="row g-3 align-items-end">
+<input type="hidden" name="tab" value="marketing"><input type="hidden" name="jenis" value="<?= e($jenis) ?>">
+<div class="col-12 col-md-4"><label class="form-label">Start date</label><input type="date" class="form-control" name="dari" required value="<?= e($dari) ?>"></div>
+<div class="col-12 col-md-4"><label class="form-label">End date</label><input type="date" class="form-control" name="sampai" required value="<?= e($sampai) ?>"></div>
+<div class="col-12 col-md-4 d-flex gap-2"><button class="btn btn-primary">Tampilkan</button><button type="button" class="btn btn-success" onclick="window.print()">Cetak</button></div>
+</form></div></div>
+<ul class="nav nav-tabs no-print mb-3"><?php foreach (['retur'=>'Komplain Dengan Retur','komplain_saja'=>'Komplain Saja'] as $key=>$label): ?><li class="nav-item"><a class="nav-link <?= $jenis===$key?'active':'' ?>" href="?<?= e(http_build_query(['tab'=>'marketing','jenis'=>$key,'dari'=>$dari,'sampai'=>$sampai])) ?>"><?= e($label) ?></a></li><?php endforeach; ?></ul>
+<div class="card card-mcp"><div class="card-body">
+<h2 class="text-center">Laporan Marketing — <?= $jenis==='retur'?'Komplain Dengan Retur':'Komplain Saja' ?></h2>
+<p class="text-center">Periode: <?= e(format_tanggal($dari)) ?> s/d <?= e(format_tanggal($sampai)) ?></p>
+<?php if (!$rows): ?><div class="empty-state">Tidak ada komplain pada periode ini.</div><?php else: ?>
+<div class="table-responsive-mcp"><table class="rekap-marketing"><thead><tr>
+<?php foreach (['No','No SJ','Customer','No. MCP','Tgl Kirim','Kategori','Tanggal Komplain','Item','Jml Retur','Jml (KG)','Remark','Keterangan Penyelesaian','User'] as $col): ?><th><?= e($col) ?></th><?php endforeach; ?>
+</tr></thead><tbody>
+<?php foreach ($rows as $i=>$r): $detail->execute([$r['id']]); $items=$detail->fetchAll() ?: [['ukuran'=>'-','jumlah'=>0,'jumlah_kg'=>0,'satuan'=>'-','keterangan'=>'-']]; $n=count($items); ?>
+<?php foreach ($items as $j=>$d): ?><tr>
+<?php if ($j===0): foreach ([$i+1,$r['no_sj'],$r['customer'],$r['no_mcp'] ?: '-', $r['tgl_kirim'] ? format_tanggal($r['tgl_kirim']) : '-', $r['kategori'] ?: '-',format_tanggal($r['tgl_komplain'])] as $v): ?><td rowspan="<?= $n ?>"><?= e((string)$v) ?></td><?php endforeach; endif; ?>
+<td><?= e($d['ukuran']) ?></td><td><?= e(format_angka($d['jumlah']).' '.$d['satuan']) ?></td><td><?= e(format_angka($d['jumlah_kg'])) ?> KG</td><td><?= e($d['keterangan'] ?: '-') ?></td>
+<?php if ($j===0): ?><td rowspan="<?= $n ?>"><?= e(($jenis==='retur'?$r['penyelesaian_retur']:$r['keterangan_selesai']) ?: '-') ?></td><td rowspan="<?= $n ?>"><?= e($r['created_by']?user_nama($r['created_by']):'-') ?></td><?php endif; ?>
+</tr><?php endforeach; endforeach; ?>
+</tbody></table></div><p class="mt-3">Total komplain: <?= count($rows) ?></p><?php endif; ?>
+</div></div></section>
+<?php require __DIR__.'/footer.php'; ?>
