@@ -32,6 +32,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save_tindakan_g
 
     try {
         $pdo->beginTransaction();
+        $aksesIds = akses_mulai_update($pdo, 'retur_header', $rid);
         $ex = $pdo->prepare('SELECT id FROM retur_tindakan_header WHERE retur_id=? ORDER BY id DESC LIMIT 1');
         $ex->execute([$rid]);
         $headId = (int) $ex->fetchColumn();
@@ -52,6 +53,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save_tindakan_g
             ->execute([$headId, $tindakan, user_id(), user_id()]);
         $pdo->prepare("UPDATE retur_header SET status='closed', asal_usul=COALESCE(asal_usul, alasan), modified_by=?, modified_at=? WHERE id=?")
             ->execute([user_id(), date('Y-m-d H:i:s'), $rid]);
+        akses_selesai_update($pdo, $aksesIds);
         $pdo->commit();
         set_flash('Tindakan selanjutnya tersimpan. Barang kembalian ditutup (CLOSE) oleh gudang.');
         redirect('gudang_retur.php');
@@ -95,6 +97,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
 
     try {
         $pdo->beginTransaction();
+        $aksesIds = akses_mulai_update($pdo, 'retur_header', $returId);
         $exist = $pdo->prepare('SELECT id FROM gudang_retur_header WHERE retur_id=? ORDER BY id DESC LIMIT 1');
         $exist->execute([$returId]); $headId = (int) $exist->fetchColumn();
         if ($headId) {
@@ -116,7 +119,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
             $ins->execute([$headId, trim((string) $uk), (float) ($jumArr[$i] ?? 0), $satArr[$i] ?? 'roll',
                 (float) ($beratArr[$i] ?? 0), user_id(), user_id()]);
         }
-        if ($keluhanMutu) {
+        if ($keluhanMutu && $aksesIds) {
+            $pdo->prepare("UPDATE retur_header SET catatan_gudang=?, modified_by=?, modified_at=? WHERE id=?")
+                ->execute([post('catatan'), user_id(), date('Y-m-d H:i:s'), $returId]);
+        } elseif ($keluhanMutu) {
             $pdo->prepare("UPDATE retur_header SET status='open', asal_usul='keluhan mutu', catatan_gudang=?,
                            diteruskan_produksi_by=?, diteruskan_produksi_at=?, modified_by=?, modified_at=? WHERE id=?")
                 ->execute([post('catatan'), user_id(), date('Y-m-d H:i:s'), user_id(), date('Y-m-d H:i:s'), $returId]);
@@ -135,10 +141,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
                     ->execute([user_id(), date('Y-m-d H:i:s'), $kid]);
             }
         }
+        akses_selesai_update($pdo, $aksesIds);
         $pdo->commit();
-        set_flash($keluhanMutu
+        set_flash($aksesIds ? 'Perubahan tersimpan. Akses edit ditutup; status retur tetap CLOSE.' : ($keluhanMutu
             ? 'Hasil cek: Keluhan Mutu. Barang diteruskan ke produksi; status tetap OPEN sampai produksi menutup.'
-            : 'Barang kembalian dicatat dan ditutup (CLOSE) oleh gudang.');
+            : 'Barang kembalian dicatat dan ditutup (CLOSE) oleh gudang.'));
         redirect('gudang_retur.php');
     } catch (PDOException $ex) {
         if ($pdo->inTransaction()) { $pdo->rollBack(); }
@@ -467,9 +474,9 @@ require __DIR__ . '/header.php';
             <td><?= e($n['no_retur']) ?></td><td><?= e($n['no_sj']) ?></td><td><?= e($n['customer']) ?></td>
             <td><?= e($n['alasan']) ?><?= $n['alasan_lain'] ? ' (' . e($n['alasan_lain']) . ')' : '' ?></td>
             <td><?= e(format_tanggal($n['tgl_kembali'])) ?></td><td><?= status_tiket($n['status']) ?></td>
-            <td class="action-col"><a class="btn btn-sm <?= $n['tindakan_id'] ? 'btn-outline-secondary' : 'btn-outline-primary' ?>"
+            <td class="action-col"><a class="btn btn-sm <?= !status_is_open($n['status']) && !akses_edit_dibuka('retur_header', (int)$n['id']) ? 'btn-outline-secondary' : 'btn-outline-primary' ?>"
                  href="<?= BASE_URL ?>gudang_retur.php?act=form_no_komplain&id=<?= (int) $n['id'] ?>">
-                <?= $n['tindakan_id'] ? 'Lihat' : 'Proses' ?></a></td>
+                <?= !status_is_open($n['status']) ? (akses_edit_dibuka('retur_header', (int)$n['id']) ? 'Edit' : 'Lihat') : 'Proses' ?></a></td>
           </tr><?php endforeach; ?></tbody>
         </table></div>
       <?php endif; ?>
@@ -518,7 +525,7 @@ require __DIR__ . '/header.php';
             <td class="small"><?= e(ringkasan_item_lengkap((int) $r['id'])) ?></td><td><?= status_tiket($r['status']) ?></td>
             <td class="action-col">
               <?php if (!status_is_open($r['status'])): ?>
-                <a class="btn btn-sm btn-outline-secondary" href="<?= BASE_URL ?>gudang_retur.php?act=form&id=<?= (int)$r['id'] ?>">Lihat</a>
+                <a class="btn btn-sm <?= akses_edit_dibuka('retur_header', (int) $r['id']) ? 'btn-outline-primary' : 'btn-outline-secondary' ?>" href="<?= BASE_URL ?>gudang_retur.php?act=form&id=<?= (int)$r['id'] ?>"><?= akses_edit_dibuka('retur_header', (int) $r['id']) ? 'Edit' : 'Lihat' ?></a>
               <?php elseif (!empty($r['diteruskan_produksi_at'])): ?>
                 <span class="badge bg-warning text-dark">Menunggu produksi</span>
               <?php else: ?>

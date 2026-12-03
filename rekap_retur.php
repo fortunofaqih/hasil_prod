@@ -522,6 +522,19 @@ $stmtSaja = $pdo->prepare("SELECT k.*,
 $stmtSaja->execute([$dari, $sampai]);
 $rowsSaja = $stmtSaja->fetchAll();
 
+// Retur mandiri Satpam: pisahkan dari komplain agar tidak menghitung dua kali.
+$stmtMandiri = $pdo->prepare("SELECT r.*, -CAST(r.id AS SIGNED) AS laporan_id,
+    r.tgl_kembali AS tgl_komplain, NULL AS no_mcp, NULL AS tgl_kirim, NULL AS kategori,
+    p.id AS produksi_id, p.jenis_selesai, p.jenis_selesai_lain, p.tindakan_perbaikan
+    FROM retur_header r LEFT JOIN produksi_retur_header p ON p.id=(
+        SELECT ph.id FROM produksi_retur_header ph WHERE ph.retur_id=r.id ORDER BY ph.id DESC LIMIT 1
+    ) WHERE r.komplain_id IS NULL AND r.tgl_kembali BETWEEN ? AND ?
+    ORDER BY r.tgl_kembali ASC, r.id ASC");
+$stmtMandiri->execute([$dari, $sampai]);
+$rowsMandiri = $stmtMandiri->fetchAll();
+foreach ($rowsMandiri as &$r) { $r['id'] = (int) $r['laporan_id']; }
+unset($r);
+
 $items = [];
 foreach (array_merge($rowsRetur, $rowsSaja) as $r) {
     $d = $pdo->prepare('SELECT ukuran, jumlah, jumlah_kg, satuan, keterangan FROM komplain_detail WHERE komplain_header_id=? ORDER BY id');
@@ -529,10 +542,16 @@ foreach (array_merge($rowsRetur, $rowsSaja) as $r) {
     $items[(int) $r['id']] = $d->fetchAll();
 }
 
+$mandiriDetail = $pdo->prepare('SELECT ukuran, jumlah, jumlah_kg, satuan, keterangan FROM retur_detail WHERE retur_header_id=? ORDER BY id');
+foreach ($rowsMandiri as $r) {
+    $mandiriDetail->execute([-(int) $r['id']]);
+    $items[(int) $r['id']] = $mandiriDetail->fetchAll();
+}
+
 // Penyebab retur adalah data per ukuran, bukan data per shift.
 $penyebab = [];
 $prodDetail = $pdo->prepare('SELECT ukuran, penyebab_retur, tindakan FROM produksi_retur_detail WHERE produksi_retur_header_id=? ORDER BY id');
-foreach ($rowsRetur as $r) {
+foreach (array_merge($rowsRetur, $rowsMandiri) as $r) {
     if (empty($r['produksi_id'])) { continue; }
     $prodDetail->execute([(int) $r['produksi_id']]);
     $perUkuran = [];
@@ -565,8 +584,9 @@ function marketing_jenis_penyelesaian(array $r): string {
 $tabsLaporan = [
     ['id' => 'tabRetur', 'label' => 'Komplain Dengan Retur', 'rows' => $rowsRetur, 'produksi' => true],
     ['id' => 'tabSaja', 'label' => 'Komplain Saja', 'rows' => $rowsSaja, 'produksi' => false],
+    ['id' => 'tabMandiri', 'label' => 'Retur Mandiri Satpam', 'rows' => $rowsMandiri, 'produksi' => true],
 ];
-$tabAktif = ($_GET['jenis'] ?? '') === 'komplain_saja' ? 'tabSaja' : 'tabRetur';
+$tabAktif = match ($_GET['jenis'] ?? '') { 'komplain_saja' => 'tabSaja', 'mandiri' => 'tabMandiri', default => 'tabRetur' };
 
 // Satu renderer untuk website, cetak dan Excel agar kolom selalu sinkron.
 function render_marketing_table(array $tab, array $items, array $penyebab): void {
@@ -576,20 +596,21 @@ function render_marketing_table(array $tab, array $items, array $penyebab): void
                     <tr>
                       <th style="width:3%">No</th>
                       <th style="width:5%">No SJ</th>
-                      <th style="width:7%">Customer</th>
+                      <th style="width:6%">Customer</th>
                       <th style="width:5%">No. MCP</th>
                       <th style="width:6%">Tgl Kirim</th>
                       <th style="width:5%">Kategori</th>
-                      <th style="width:6%">Tgl Komplain</th>
-                      <th style="width:7%">Item</th>
+                      <th style="width:5%"><?= $tab['id'] === 'tabMandiri' ? 'Tgl Kembali' : 'Tgl Komplain' ?></th>
+                      <th style="width:6%">Item</th>
                       <th style="width:4%">Jml Retur</th>
                       <th style="width:5%">Jml (KG)</th>
-                      <th style="width:8%">Remark</th>
-                      <th style="width:7%">Jenis Komplain</th>
+                      <th style="width:6%">Remark</th>
+                      <th style="width:6%">Jenis Komplain</th>
                       <th style="width:7%">Jenis Penyelesaian</th>
-                      <th style="width:8%">Penyebab Retur</th>
-                      <th style="width:13%">Tindakan Perbaikan</th>
+                      <th style="width:7%">Penyebab Retur</th>
+                      <th style="width:10%">Tindakan Perbaikan</th>
                       <th style="width:4%">User</th>
+                      <th style="width:10%">Ket. Lainnya</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -611,13 +632,14 @@ function render_marketing_table(array $tab, array $items, array $penyebab): void
                           <td><?= e(format_angka($d['jumlah_kg'] ?? 0)) ?> KG</td>
                           <td><?= e($d['keterangan']) ?></td>
                           <?php if ($i === 0): ?>
-                            <td rowspan="<?= count($det) ?>"><?= e($tab['produksi'] ? 'Komplain + Retur' : 'Komplain Saja') ?></td>
+                            <td rowspan="<?= count($det) ?>"><?= e($tab['id'] === 'tabMandiri' ? 'Retur Mandiri Satpam' : ($tab['produksi'] ? 'Komplain + Retur' : 'Komplain Saja')) ?></td>
                             <td rowspan="<?= count($det) ?>"><?= e(marketing_jenis_penyelesaian($r)) ?></td>
                           <?php endif; ?>
                           <td class="produksi-text"><?= marketing_multiline($penyebab[(int) $r['id']][trim((string) $d['ukuran'])] ?? '-') ?></td>
                           <?php if ($i === 0): ?>
                             <td class="produksi-text" rowspan="<?= count($det) ?>"><?= marketing_multiline(marketing_teks($tab['produksi'] ? ($r['tindakan_perbaikan'] ?? '') : ($r['tindakan_produksi'] ?? ''))) ?></td>
                             <td class="user-cell" rowspan="<?= count($det) ?>"><?= e(user_nama($r['created_by'])) ?></td>
+                            <td class="produksi-text" rowspan="<?= count($det) ?>"><?= marketing_multiline(marketing_teks($r['ket_lainnya'] ?? '')) ?></td>
                           <?php endif; ?>
                         </tr>
                       <?php endforeach; ?>
@@ -629,8 +651,8 @@ function render_marketing_table(array $tab, array $items, array $penyebab): void
 }
 
 if (($_GET['export'] ?? '') === 'excel') {
-    $exportTab = $tabsLaporan[$tabAktif === 'tabSaja' ? 1 : 0];
-    $suffix = $exportTab['produksi'] ? 'retur' : 'komplain_saja';
+    $exportTab = $tabsLaporan[array_search($tabAktif, array_column($tabsLaporan, 'id'), true)];
+    $suffix = match ($tabAktif) { 'tabSaja' => 'komplain_saja', 'tabMandiri' => 'retur_mandiri', default => 'retur' };
     header('Content-Type: application/vnd.ms-excel; charset=UTF-8');
     header('Content-Disposition: attachment; filename="laporan_marketing_' . $suffix . '_' . $dari . '_' . $sampai . '.xls"');
     header('Pragma: no-cache');
@@ -650,7 +672,7 @@ require __DIR__ . '/header.php';
   .laporan-kop { text-align: center; margin-bottom: 14px; }
   .laporan-kop h1 { font-size: 18pt; margin: 0; }
   .laporan-kop .sub { font-size: 10pt; }
-  .laporan-tabel { width: 100%; min-width: 2000px; border-collapse: collapse; }
+  .laporan-tabel { width: 100%; min-width: 2220px; border-collapse: collapse; }
   .laporan-tabel { table-layout: fixed; }
   .laporan-tabel th, .laporan-tabel td { border: 1px solid #333; padding: 4px 5px; vertical-align: top; font-size: 11pt; white-space: normal; overflow-wrap: anywhere; word-break: break-word; hyphens: auto; }
   .laporan-tabel thead th { background: #e9ecef; font-weight: 700; }
@@ -708,7 +730,7 @@ require __DIR__ . '/header.php';
     <div class="card-body">
       <form method="get" action="" class="row g-3 align-items-end">
         <input type="hidden" name="tab" value="marketing">
-        <input type="hidden" name="jenis" id="marketingTabAktif" value="<?= $tabAktif === 'tabSaja' ? 'komplain_saja' : 'retur' ?>">
+        <input type="hidden" name="jenis" id="marketingTabAktif" value="<?= $tabAktif === 'tabMandiri' ? 'mandiri' : ($tabAktif === 'tabSaja' ? 'komplain_saja' : 'retur') ?>">
         <div class="col-12 col-md-4">
           <label class="form-label">Start date</label>
           <input type="date" class="form-control" name="dari" value="<?= e($dari) ?>" required>
@@ -762,7 +784,7 @@ require __DIR__ . '/header.php';
                 <?php render_marketing_table($laporanTab, $items, $penyebab); ?>
               </div>
               <div class="laporan-ringkas">
-                <strong>Total komplain:</strong> <?= count($laporanTab['rows']) ?> &nbsp;|&nbsp; <strong>Total item:</strong> <?= $totalItemTab ?>
+                <strong><?= $laporanTab['id'] === 'tabMandiri' ? 'Total retur:' : 'Total komplain:' ?></strong> <?= count($laporanTab['rows']) ?> &nbsp;|&nbsp; <strong>Total item:</strong> <?= $totalItemTab ?>
               </div>
             <?php endif; ?>
           </div>
@@ -774,8 +796,8 @@ require __DIR__ . '/header.php';
 <script>
 (() => {
   const field = document.getElementById('marketingTabAktif');
-  document.querySelectorAll('[data-bs-target="#tabRetur"], [data-bs-target="#tabSaja"]').forEach(btn => {
-    btn.addEventListener('shown.bs.tab', () => { field.value = btn.dataset.bsTarget === '#tabSaja' ? 'komplain_saja' : 'retur'; });
+  document.querySelectorAll('[data-bs-target="#tabRetur"], [data-bs-target="#tabSaja"], [data-bs-target="#tabMandiri"]').forEach(btn => {
+    btn.addEventListener('shown.bs.tab', () => { field.value = btn.dataset.bsTarget === '#tabMandiri' ? 'mandiri' : (btn.dataset.bsTarget === '#tabSaja' ? 'komplain_saja' : 'retur'); });
   });
 })();
 </script>

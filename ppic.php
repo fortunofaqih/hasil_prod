@@ -41,16 +41,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
 
     try {
         $pdo->beginTransaction();
+        $aksesIds = akses_mulai_update($pdo, 'produksi_header', $doId);
+        $editClosed = (bool) $aksesIds;
         $exist = $pdo->prepare('SELECT id FROM produksi_header WHERE do_header_id=? ORDER BY id DESC LIMIT 1');
         $exist->execute([$doId]);
         $prodId = (int) $exist->fetchColumn();
 
+        if ($editClosed && !$prodId) { throw new PDOException('Detail PPIC existing tidak ditemukan.'); }
         if ($prodId) {
             $pdo->prepare('UPDATE produksi_header SET jenis_proses=?, tgl_rencana_roll=?, tgl_realisasi_roll=?,
-                tgl_rencana_potong=?, tgl_realisasi_potong=?, status=\'qc\', catatan=?, modified_by=?, modified_at=? WHERE id=?')
+                tgl_rencana_potong=?, tgl_realisasi_potong=?, status=CASE WHEN ?=1 THEN status ELSE \'qc\' END, catatan=?, modified_by=?, modified_at=? WHERE id=?')
                 ->execute([$jenis, $tanggal['roll_rencana'], $tanggal['roll_realisasi'], $tanggal['potong_rencana'],
-                    $tanggal['potong_realisasi'], $catatan, user_id(), date('Y-m-d H:i:s'), $prodId]);
-            $pdo->prepare('DELETE FROM produksi_detail WHERE produksi_header_id=?')->execute([$prodId]);
+                    $tanggal['potong_realisasi'], (int)$editClosed, $catatan, user_id(), date('Y-m-d H:i:s'), $prodId]);
+            if (!$editClosed) { $pdo->prepare('DELETE FROM produksi_detail WHERE produksi_header_id=?')->execute([$prodId]); }
         } else {
             $pdo->prepare('INSERT INTO produksi_header
                 (do_header_id, no_spk, jenis_proses, tgl_rencana_roll, tgl_realisasi_roll, tgl_rencana_potong,
@@ -67,18 +70,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
             (produksi_header_id, do_detail_id, ukuran, jumlah, satuan, created_by, modified_by, created_at, modified_at)
             VALUES (?,?,?,?,?,?,?,NOW(),NOW())');
         foreach ($details->fetchAll() as $d) {
-            $ins->execute([$prodId, $d['id'], $d['ukuran'], $d['jumlah'], $d['satuan'], user_id(), user_id()]);
+            if ($editClosed) {
+                $q=$pdo->prepare('SELECT id FROM produksi_detail WHERE produksi_header_id=? AND do_detail_id=? FOR UPDATE'); $q->execute([$prodId,$d['id']]);
+                $ids=$q->fetchAll(PDO::FETCH_COLUMN); if (count($ids)!==1) { throw new PDOException('Relasi detail PPIC tidak lengkap atau ganda.'); }
+                $pdo->prepare('UPDATE produksi_detail SET ukuran=?,jumlah=?,satuan=?,modified_by=?,modified_at=NOW() WHERE id=?')->execute([$d['ukuran'],$d['jumlah'],$d['satuan'],user_id(),$ids[0]]);
+            } else { $ins->execute([$prodId, $d['id'], $d['ukuran'], $d['jumlah'], $d['satuan'], user_id(), user_id()]); }
         }
 
         $pdo->prepare('UPDATE do_header SET tgl_order=?, modified_by=?, modified_at=? WHERE id=?')
             ->execute([$tglOrder, user_id(), date('Y-m-d H:i:s'), $doId]);
 
-        set_do_status($doId, 'qc');
+        if (!$editClosed) { set_do_status($doId, 'qc'); }
         $ket = 'PPIC: ' . ($jenis === 'potong' ? 'Roll + Potong' : 'Roll saja') . ', SPK ' . $do['no_spk'];
         track($doId, 'produksi', $ket);
+        if ($editClosed) {
+            $q=$pdo->prepare('SELECT COUNT(*) FROM produksi_detail WHERE produksi_header_id=?'); $q->execute([$prodId]); $existingCount=(int)$q->fetchColumn();
+            $q=$pdo->prepare('SELECT COUNT(*) FROM do_detail WHERE do_header_id=?'); $q->execute([$doId]);
+            if (!$existingCount || $existingCount!==(int)$q->fetchColumn()) { throw new PDOException('Relasi detail existing tidak lengkap atau ganda.'); }
+        }
+        akses_selesai_update($pdo, $aksesIds);
         $pdo->commit();
-        set_flash('Rencana produksi tersimpan dan diteruskan ke QC.');
-        redirect('ppic.php');
+        set_flash($editClosed ? 'Koreksi PPIC tersimpan. Akses edit ditutup.' : 'Rencana produksi tersimpan dan diteruskan ke QC.');
+        redirect('ppic.php' . ($editClosed ? '?status=close' : ''));
     } catch (PDOException $ex) {
         if ($pdo->inTransaction()) { $pdo->rollBack(); }
         set_flash('Gagal menyimpan: ' . $ex->getMessage(), 'danger');
@@ -224,7 +237,7 @@ require __DIR__ . '/header.php';
                         <?= (int)$row['sudah'] > 0 ? 'Koreksi' : 'Proses' ?>
                       </a>
                     <?php else: ?>
-                      <a class="btn btn-sm btn-outline-secondary" href="<?= BASE_URL ?>ppic.php?act=form&id=<?= (int)$row['id'] ?>">Lihat</a>
+                      <a class="btn btn-sm <?= akses_edit_dibuka('produksi_header', (int)$row['id']) ? 'btn-outline-primary' : 'btn-outline-secondary' ?>" href="<?= BASE_URL ?>ppic.php?act=form&id=<?= (int)$row['id'] ?>"><?= akses_edit_dibuka('produksi_header', (int)$row['id']) ? 'Edit' : 'Lihat' ?></a>
                     <?php endif; ?>
                   </td>
                 </tr>

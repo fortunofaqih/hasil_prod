@@ -51,6 +51,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
 
     try {
         $pdo->beginTransaction();
+        $aksesIds = $editId > 0 ? akses_mulai_update($pdo, 'retur_header', $editId) : [];
         if ($editId > 0) {
             $pdo->prepare('UPDATE retur_header SET no_sj=?, nopol=?, nama_sopir=?, customer=?, tgl_kembali=?, jam_masuk_mobil=?,
                            alasan=?, alasan_lain=?, komplain_id=?, modified_by=?, modified_at=? WHERE id=?')
@@ -76,8 +77,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
             $ins->execute([$returId, trim((string) $uk), (float) ($jumlahArr[$i] ?? 0),
                 (float) ($kgArr[$i] ?? 0), $satuanArr[$i] ?? 'roll', $ketArr[$i] ?? '', user_id(), user_id()]);
         }
+        akses_selesai_update($pdo, $aksesIds);
         $pdo->commit();
-        set_flash('Barang kembalian tersimpan. Menunggu konfirmasi Admin Gudang.');
+        set_flash($aksesIds ? 'Perubahan tersimpan. Akses edit ditutup; status retur tetap CLOSE.' : 'Barang kembalian tersimpan. Menunggu konfirmasi Admin Gudang.');
         redirect('barang_kembalian.php');
     } catch (PDOException $ex) {
         if ($pdo->inTransaction()) { $pdo->rollBack(); }
@@ -348,7 +350,7 @@ require __DIR__ . '/header.php';
                       <button class="btn btn-sm btn-outline-danger" data-confirm="Hapus data ini?" type="submit">Delete</button>
                     </form>
                   <?php else: ?>
-                    <a class="btn btn-sm btn-outline-secondary" href="<?= BASE_URL ?>barang_kembalian.php?act=form&id=<?= (int)$r['id'] ?>">Lihat</a>
+                    <a class="btn btn-sm <?= akses_edit_dibuka('retur_header', (int) $r['id']) ? 'btn-outline-primary' : 'btn-outline-secondary' ?>" href="<?= BASE_URL ?>barang_kembalian.php?act=form&id=<?= (int)$r['id'] ?>"><?= akses_edit_dibuka('retur_header', (int) $r['id']) ? 'Edit' : 'Lihat' ?></a>
                   <?php endif; ?>
                 </td>
               </tr>

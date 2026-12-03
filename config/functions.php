@@ -40,7 +40,7 @@ function csrf_token(): string
 function csrf_check(): bool
 {
     $token = $_POST['csrf_token'] ?? '';
-    return is_string($token) && hash_equals($_SESSION['csrf_token'] ?? '', $token);
+    return is_string($token) && $token !== '' && !empty($_SESSION['csrf_token']) && hash_equals($_SESSION['csrf_token'], $token);
 }
 
 function current_user(): ?array
@@ -187,12 +187,91 @@ function user_label($userId): string
 
 /** Hentikan aksi jika data sudah CLOSE. */
 /** Cek apakah manager sudah membuka akses edit untuk record tertentu. */
+function akses_portal(): string
+{
+    return basename($_SERVER['PHP_SELF'] ?? '');
+}
+
+// Portal yang sudah terintegrasi dengan penutupan akses dalam transaksi save.
+function akses_target_map(): array
+{
+    return [
+        'marketing.php' => ['marketing', ['do_header']],
+        'ppic.php' => ['ppic', ['produksi_header']],
+        'qc.php' => ['qc', ['qc_header']],
+        'gudang.php' => ['gudang', ['gudang_header']],
+        'komplain.php' => ['marketing', ['komplain_header']],
+        'barang_kembalian.php' => ['satpam', ['retur_header']],
+        'produksi_retur.php' => ['produksi', ['komplain_header', 'retur_header']],
+        'gudang_retur.php' => ['gudang', ['retur_header']],
+    ];
+}
+
+function akses_target_valid(string $portal, string $table, string $role): bool
+{
+    $m = akses_target_map()[$portal] ?? null;
+    return $m !== null && $m[0] === $role && in_array($table, $m[1], true);
+}
+
+/** Target ID mengikuti route existing, bukan PK tabel label untuk PPIC/QC/Gudang. */
+function akses_status_target(PDO $pdo, string $portal, string $table, int $id, int $requester = 0): string|false
+{
+    if ($id <= 0 || !$pdo->inTransaction()) { return false; }
+    $sql = match ($portal . ':' . $table) {
+        'marketing.php:do_header', 'ppic.php:produksi_header' => 'SELECT d.status FROM do_header d WHERE d.id=?',
+        'qc.php:qc_header' => 'SELECT d.status FROM do_header d JOIN produksi_header p ON p.do_header_id=d.id WHERE p.id=?',
+        'gudang.php:gudang_header' => 'SELECT d.status FROM do_header d JOIN produksi_header p ON p.do_header_id=d.id JOIN qc_header q ON q.produksi_header_id=p.id WHERE q.id=?',
+        'komplain.php:komplain_header', 'produksi_retur.php:komplain_header' => 'SELECT status FROM komplain_header WHERE id=?',
+        'barang_kembalian.php:retur_header', 'produksi_retur.php:retur_header', 'gudang_retur.php:retur_header' => 'SELECT status FROM retur_header WHERE id=?',
+        default => null,
+    };
+    if ($sql === null) { return false; }
+    $params = [$id];
+    if ($portal === 'marketing.php' && $requester > 0) { $sql .= ' AND d.created_by=?'; $params[]=$requester; }
+    $q = $pdo->prepare($sql . ' FOR UPDATE'); $q->execute($params);
+    return $q->fetchColumn();
+}
+
 function akses_edit_dibuka(string $table, int $id): bool
 {
-    if ($table === '' || $id <= 0) { return false; }
-    $stmt = db()->prepare('SELECT 1 FROM akses_edit WHERE target_table=? AND target_id=? AND is_active=1 LIMIT 1');
-    $stmt->execute([$table, $id]);
+    if ($id <= 0 || !akses_target_valid(akses_portal(), $table, (string)(current_user()['role'] ?? ''))) { return false; }
+    $stmt = db()->prepare("SELECT 1 FROM akses_edit a JOIN request_edit_header h ON h.id=a.request_edit_header_id
+        WHERE a.target_table=? AND a.target_id=? AND a.is_active=1 AND h.status='approved'
+          AND h.target_table=a.target_table AND h.target_id=a.target_id AND h.requester_id=? AND h.portal=? LIMIT 1");
+    $stmt->execute([$table, $id, user_id(), akses_portal()]);
     return (bool) $stmt->fetchColumn();
+}
+
+// Wajib dipanggil setelah beginTransaction, sebelum perubahan data.
+// Mengunci record dan grant sehingga update kedua tidak bisa memakai grant yang sama.
+function akses_mulai_update(PDO $pdo, string $table, int $id): array
+{
+    if (!$pdo->inTransaction() || !in_array($table, ['komplain_header','retur_header','do_header','produksi_header','qc_header','gudang_header'], true) || $id <= 0) {
+        throw new PDOException('Target update tidak valid.');
+    }
+    $status = akses_status_target($pdo, akses_portal(), $table, $id, (current_user()['role'] ?? '') === 'marketing' ? user_id() : 0);
+    if ($status === false) { throw new PDOException('Data tidak ditemukan.'); }
+    if (status_is_open($status)) { return []; }
+    if (!akses_target_valid(akses_portal(), $table, (string)(current_user()['role'] ?? ''))) {
+        throw new PDOException('Akses edit tidak tersedia.');
+    }
+    $q = $pdo->prepare("SELECT h.id FROM request_edit_header h JOIN akses_edit a ON a.request_edit_header_id=h.id
+        WHERE h.target_table=? AND h.target_id=? AND h.requester_id=? AND h.portal=? AND h.status='approved'
+          AND a.target_table=h.target_table AND a.target_id=h.target_id AND a.is_active=1 FOR UPDATE");
+    $q->execute([$table,$id,user_id(),akses_portal()]);
+    $ids = array_unique(array_map('intval', $q->fetchAll(PDO::FETCH_COLUMN)));
+    if (!$ids) { throw new PDOException('Akses edit sudah ditutup atau belum disetujui.'); }
+    return array_values($ids);
+}
+
+function akses_selesai_update(PDO $pdo, array $ids): void
+{
+    if (!$ids) { return; }
+    if (!$pdo->inTransaction()) { throw new PDOException('Penutupan akses wajib dalam transaksi update.'); }
+    foreach ($ids as $id) {
+        $pdo->prepare('UPDATE akses_edit SET is_active=0, modified_by=?, modified_at=NOW() WHERE request_edit_header_id=? AND is_active=1')->execute([user_id(),$id]);
+        $pdo->prepare("UPDATE request_edit_header SET status='closed', modified_by=?, modified_at=NOW() WHERE id=? AND status='approved'")->execute([user_id(),$id]);
+    }
 }
 
 function tolak_jika_closed($status, string $redirect, string $table = '', int $id = 0): void

@@ -35,14 +35,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
 
     try {
         $pdo->beginTransaction();
+        $aksesIds = akses_mulai_update($pdo, 'gudang_header', $qcId);
+        $editClosed = (bool) $aksesIds;
         $exist = $pdo->prepare('SELECT id FROM gudang_header WHERE qc_header_id=? ORDER BY id DESC LIMIT 1');
         $exist->execute([$qcId]);
         $gId = (int) $exist->fetchColumn();
 
+        if ($editClosed) {
+            $q=$pdo->prepare('SELECT id FROM qc_detail WHERE qc_header_id=? ORDER BY id'); $q->execute([$qcId]);
+            $expected=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));
+            $submitted=array_map('intval',array_keys($siap)); sort($expected); sort($submitted);
+            if (!$expected || $expected!==$submitted) { throw new PDOException('Detail input berubah atau tidak lengkap. Muat ulang form.'); }
+            foreach ($siap as $v) { if (!is_scalar($v) || !is_numeric($v) || !is_finite((float)$v) || (float)$v<0) { throw new PDOException('Jumlah tidak valid.'); } }
+        }
+        if ($editClosed && !$gId) { throw new PDOException('Data gudang existing tidak ditemukan.'); }
         if ($gId) {
-            $pdo->prepare('UPDATE gudang_header SET tgl_verifikasi=?, jumlah_siap=?, status=\'manager\', catatan=?, modified_by=?, modified_at=? WHERE id=?')
-                ->execute([$tgl, $total, $catatan, user_id(), date('Y-m-d H:i:s'), $gId]);
-            $pdo->prepare('DELETE FROM gudang_detail WHERE gudang_header_id=?')->execute([$gId]);
+            $pdo->prepare('UPDATE gudang_header SET tgl_verifikasi=?, jumlah_siap=?, status=CASE WHEN ?=1 THEN status ELSE \'manager\' END, catatan=?, modified_by=?, modified_at=? WHERE id=?')
+                ->execute([$tgl, $total, (int)$editClosed, $catatan, user_id(), date('Y-m-d H:i:s'), $gId]);
+            if (!$editClosed) { $pdo->prepare('DELETE FROM gudang_detail WHERE gudang_header_id=?')->execute([$gId]); }
         } else {
             $pdo->prepare('INSERT INTO gudang_header
                 (qc_header_id, no_spk, tgl_verifikasi, jumlah_siap, status, catatan, created_by, modified_by, created_at, modified_at)
@@ -57,14 +67,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
         $details->execute([$qcId]);
         foreach ($details->fetchAll() as $d) {
             $val = (float) ($siap[$d['id']] ?? 0);
-            $ins->execute([$gId, $d['id'], max(0, $val), user_id(), user_id()]);
+            if ($editClosed) {
+                $q=$pdo->prepare('SELECT id FROM gudang_detail WHERE gudang_header_id=? AND qc_detail_id=? FOR UPDATE'); $q->execute([$gId,$d['id']]);
+                $ids=$q->fetchAll(PDO::FETCH_COLUMN); if (count($ids)!==1) { throw new PDOException('Relasi detail gudang tidak lengkap atau ganda.'); }
+                $pdo->prepare('UPDATE gudang_detail SET jumlah_siap=?,modified_by=?,modified_at=NOW() WHERE id=?')->execute([max(0,$val),user_id(),$ids[0]]);
+            } else { $ins->execute([$gId, $d['id'], max(0, $val), user_id(), user_id()]); }
         }
 
-        set_do_status((int) $qc['do_id'], 'manager');
-        track((int) $qc['do_id'], 'gudang', 'Gudang konfirmasi barang tersedia: ' . format_angka($total) . ' - menunggu verifikasi manager');
+        if (!$editClosed) { set_do_status((int) $qc['do_id'], 'manager'); }
+        track((int) $qc['do_id'], 'gudang', $editClosed ? 'Koreksi data Gudang CLOSE (akses edit).' : 'Gudang konfirmasi barang tersedia: ' . format_angka($total) . ' - menunggu verifikasi manager');
+        if ($editClosed) {
+            $q=$pdo->prepare('SELECT COUNT(*) FROM gudang_detail WHERE gudang_header_id=?'); $q->execute([$gId]); $existingCount=(int)$q->fetchColumn();
+            $q=$pdo->prepare('SELECT COUNT(*) FROM qc_detail WHERE qc_header_id=?'); $q->execute([$qcId]);
+            if (!$existingCount || $existingCount!==(int)$q->fetchColumn()) { throw new PDOException('Relasi detail existing tidak lengkap atau ganda.'); }
+        }
+        akses_selesai_update($pdo, $aksesIds);
         $pdo->commit();
-        set_flash('Data gudang tersimpan. Menunggu verifikasi manager sebelum barang boleh diambil.');
-        redirect('gudang.php');
+        set_flash($editClosed ? 'Koreksi Gudang tersimpan. Akses edit ditutup.' : 'Data gudang tersimpan. Menunggu verifikasi manager sebelum barang boleh diambil.');
+        redirect('gudang.php' . ($editClosed ? '?status=close' : ''));
     } catch (PDOException $ex) {
         if ($pdo->inTransaction()) { $pdo->rollBack(); }
         set_flash('Gagal menyimpan: ' . $ex->getMessage(), 'danger');
@@ -305,7 +325,7 @@ require __DIR__ . '/header.php';
                       <a class="btn btn-sm btn-primary" href="<?= BASE_URL ?>gudang.php?act=form&id=<?= (int)$row['id'] ?>">
                         <?= (int)$row['sudah'] > 0 ? 'Koreksi' : 'Verifikasi' ?></a>
                     <?php else: ?>
-                      <a class="btn btn-sm btn-outline-secondary" href="<?= BASE_URL ?>gudang.php?act=form&id=<?= (int)$row['id'] ?>">Lihat</a>
+                      <a class="btn btn-sm <?= akses_edit_dibuka('gudang_header', (int)$row['id']) ? 'btn-outline-primary' : 'btn-outline-secondary' ?>" href="<?= BASE_URL ?>gudang.php?act=form&id=<?= (int)$row['id'] ?>"><?= akses_edit_dibuka('gudang_header', (int)$row['id']) ? 'Edit' : 'Lihat' ?></a>
                     <?php endif; ?>
                   </td>
                 </tr>

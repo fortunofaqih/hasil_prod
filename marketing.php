@@ -47,6 +47,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
 
     try {
         $pdo->beginTransaction();
+        $aksesIds = $editId > 0 ? akses_mulai_update($pdo, 'do_header', $editId) : [];
+        $editClosed = (bool) $aksesIds;
 
         if ($editId > 0) {
             $old = $pdo->prepare('SELECT file_do, status, returned_to FROM do_header WHERE id=?');
@@ -97,13 +99,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
         }
 
         track($doId, 'marketing', $note);
+        akses_selesai_update($pdo, $aksesIds);
         $pdo->commit();
 
         if ($fileName && $editId && !empty($existing)) {
             @unlink(UPLOAD_DO_DIR . $existing);
         }
-        set_flash($editId ? 'Data DO berhasil dikoreksi dan diteruskan ke PPIC.' : 'DO berhasil disimpan dan diteruskan ke PPIC.');
-        redirect('marketing.php');
+        set_flash($editClosed ? 'Koreksi DO tersimpan. Akses edit ditutup.' : ($editId ? 'Data DO berhasil dikoreksi dan diteruskan ke PPIC.' : 'DO berhasil disimpan dan diteruskan ke PPIC.'));
+        redirect('marketing.php' . ($editClosed ? '?status=close' : ''));
     } catch (PDOException $ex) {
         if ($pdo->inTransaction()) { $pdo->rollBack(); }
         if ($fileName) { @unlink(UPLOAD_DO_DIR . $fileName); }
@@ -123,7 +126,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'delete') {
     $stmt->execute([$hapusId]);
     $target = $stmt->fetch();
 
-    tolak_jika_closed($target['status'] ?? '', 'marketing.php', 'do_header', $hapusId);
+    tolak_jika_closed($target['status'] ?? '', 'marketing.php');
 
     if (!$target || (($target['created_by'] != user_id()) && ($user['role'] !== 'admin'))) {
         set_flash('DO tidak ditemukan atau Anda tidak berhak menghapusnya.', 'danger');
@@ -155,6 +158,7 @@ if ($act === 'form' && $id > 0) {
     $stmt = $pdo->prepare('SELECT * FROM do_header WHERE id=?');
     $stmt->execute([$id]);
     $edit = $stmt->fetch();
+    if (!$edit || ($user['role']==='marketing' && (int)$edit['created_by']!==user_id())) { set_flash('DO tidak ditemukan atau akses ditolak.', 'danger'); redirect('marketing.php'); }
 }
 
 $detail = null;
@@ -322,7 +326,7 @@ require __DIR__ . '/header.php';
                               data-confirm="Hapus DO <?= e($row['no_do']) ?> beserta seluruh alurnya?">Delete</button>
                     </form>
                     <?php else: ?>
-                      <a class="btn btn-sm btn-outline-secondary" href="<?= BASE_URL ?>marketing.php?act=form&id=<?= (int)$row['id'] ?>">Lihat</a>
+                      <a class="btn btn-sm <?= akses_edit_dibuka('do_header', (int)$row['id']) ? 'btn-outline-primary' : 'btn-outline-secondary' ?>" href="<?= BASE_URL ?>marketing.php?act=form&id=<?= (int)$row['id'] ?>"><?= akses_edit_dibuka('do_header', (int)$row['id']) ? 'Edit' : 'Lihat' ?></a>
                     <?php endif; ?>
                   </td>
                 </tr>

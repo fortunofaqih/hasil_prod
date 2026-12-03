@@ -51,6 +51,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save_tindakan_s
 
     try {
         $pdo->beginTransaction();
+        $aksesIds = akses_mulai_update($pdo, 'komplain_header', $kid);
         $ex = $pdo->prepare('SELECT id FROM komplain_tindakan_header WHERE komplain_id=? ORDER BY id DESC LIMIT 1');
         $ex->execute([$kid]);
         $headId = (int) $ex->fetchColumn();
@@ -71,6 +72,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save_tindakan_s
             ->execute([$headId, $tindakan, user_id(), user_id()]);
         $pdo->prepare("UPDATE komplain_header SET status='closed', modified_by=?, modified_at=? WHERE id=?")
             ->execute([user_id(), date('Y-m-d H:i:s'), $kid]);
+        akses_selesai_update($pdo, $aksesIds);
         $pdo->commit();
         set_flash('Tindakan selanjutnya tersimpan. Komplain CLOSE.');
         redirect('produksi_retur.php');
@@ -161,9 +163,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
         $returKeluhan = [$returId];
         $komplainId = (int) ($returData['komplain_id'] ?? 0);
         if ($komplainId > 0) {
-            $k = $pdo->prepare('SELECT * FROM komplain_header WHERE id=?');
-            $k->execute([$komplainId]); $komplain = $k->fetch();
-            if ($komplain) { tolak_jika_closed($komplain['status'], $balik, 'komplain_header', $komplainId); }
+            set_flash('Gunakan form komplain terkait untuk retur ini.', 'warning'); redirect('produksi_retur.php?act=form&id=' . $komplainId);
         }
     } else {
         $k = $pdo->prepare('SELECT * FROM komplain_header WHERE id=?');
@@ -183,6 +183,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
 
     try {
         $pdo->beginTransaction();
+        $aksesIds = akses_mulai_update($pdo, $returId > 0 ? 'retur_header' : 'komplain_header', $returId > 0 ? $returId : $komplainId);
         $gate = pr_retur_gate($pdo, $komplainId, $returId);
         if ($gate !== '') {
             $pdo->rollBack();
@@ -254,6 +255,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
                     ->execute(['Tindak lanjut produksi: ' . $keterangan, user_id(), date('Y-m-d H:i:s'), $komplainId]);
             }
         }
+        akses_selesai_update($pdo, $aksesIds);
         $pdo->commit();
         set_flash($returKeluhan
             ? 'Tindak lanjut produksi tersimpan. Retur keluhan mutu dan komplain ditutup (CLOSE) oleh produksi.'
@@ -299,6 +301,7 @@ if ($act === 'form' && $returIdGet > 0) {
     $rr = $pdo->prepare('SELECT * FROM retur_header WHERE id=?');
     $rr->execute([$returIdGet]); $returData = $rr->fetch();
     if ($returData) {
+        if (!empty($returData['komplain_id'])) { redirect('produksi_retur.php?act=form&id=' . (int)$returData['komplain_id']); }
         if (status_is_open($returData['status'])) {
             $gate = pr_retur_gate($pdo, 0, $returIdGet);
             if ($gate !== '') { set_flash($gate . '. Retur belum dapat diproses Produksi.', 'warning'); redirect('produksi_retur.php'); }
@@ -436,8 +439,8 @@ require __DIR__ . '/header.php';
       <?php endif; ?>
     </div>
   <?php endif; ?>
-    <form method="post" action=""<?= form_readonly_attr($komplain['status'] ?? '', 'komplain_header', (int) ($komplain['id'] ?? 0)) ?>>
-  <?php if (!status_is_open($komplain['status'] ?? '')): ?><div class="p-3 pb-0"><?= tombol_request_edit('produksi_retur.php', 'komplain_header', (int) $komplain['id'], 'produksi_retur.php?act=form&id=' . (int) $komplain['id']) ?></div><?php endif; ?>
+    <form method="post" action=""<?= form_readonly_attr($komplain['status'] ?? '', $returIdGet ? 'retur_header' : 'komplain_header', $returIdGet ?: (int) ($komplain['id'] ?? 0)) ?>>
+  <?php if (!status_is_open($komplain['status'] ?? '')): ?><div class="p-3 pb-0"><?= tombol_request_edit('produksi_retur.php', $returIdGet ? 'retur_header' : 'komplain_header', $returIdGet ?: (int) $komplain['id'], 'produksi_retur.php?act=form' . ($returIdGet ? '&retur_id=' . $returIdGet : '&id=' . (int)$komplain['id'])) ?></div><?php endif; ?>
     <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
     <input type="hidden" name="action" value="save">
     <input type="hidden" name="komplain_id" value="<?= $returIdGet ? 0 : (int)$komplain['id'] ?>">
@@ -496,7 +499,7 @@ require __DIR__ . '/header.php';
       const form = root.closest('form');
       const fmt = new Intl.NumberFormat('id-ID',{minimumFractionDigits:2,maximumFractionDigits:2});
       const rows = () => [...root.querySelectorAll('.pr-shift-row')];
-      const readonly = () => [...root.querySelectorAll('input,select')].some(el=>el.disabled || el.readOnly) || form.matches('[data-readonly="true"], [data-readonly="1"]');
+      const readonly = () => [...root.querySelectorAll('input,select')].some(el=>el.disabled || el.readOnly) || form.hasAttribute('data-readonly');
       function refresh(){
         const sums={bruto:0,bobin:0,netto:0};
         rows().forEach((row,i)=>{
@@ -597,9 +600,9 @@ require __DIR__ . '/header.php';
             <td><?= e($k['no_komplain']) ?></td><td><?= e($k['no_sj']) ?></td><td><?= e($k['customer']) ?></td>
             <td><?= e(format_tanggal($k['tgl_komplain'])) ?></td><td><?= status_tiket($k['status']) ?></td>
             <td class="action-col">
-              <a class="btn btn-sm <?= $k['tindakan_id'] ? 'btn-outline-secondary' : 'btn-outline-primary' ?>"
+              <a class="btn btn-sm <?= !status_is_open($k['status']) && !akses_edit_dibuka('komplain_header', (int)$k['id']) ? 'btn-outline-secondary' : 'btn-outline-primary' ?>"
                  href="<?= BASE_URL ?>produksi_retur.php?act=form_saja&id=<?= (int) $k['id'] ?>">
-                <?= $k['tindakan_id'] ? 'Lihat' : 'Proses' ?>
+                <?= !status_is_open($k['status']) ? (akses_edit_dibuka('komplain_header', (int)$k['id']) ? 'Edit' : 'Lihat') : 'Proses' ?>
               </a>
             </td>
           </tr><?php endforeach; ?></tbody>
@@ -629,7 +632,7 @@ require __DIR__ . '/header.php';
                 <a class="btn btn-sm btn-outline-primary" href="<?= BASE_URL ?>produksi_retur.php?act=form<?= !empty($k['dari_retur']) ? '&retur_id=' . (int) $k['id'] : '&id=' . (int) $k['id'] ?>">Proses</a>
                 <?php endif; ?>
               <?php else: ?>
-                <a class="btn btn-sm btn-outline-secondary" href="<?= BASE_URL ?>produksi_retur.php?act=form<?= !empty($k['dari_retur']) ? '&retur_id=' . (int) $k['id'] : '&id=' . (int) $k['id'] ?>">Lihat</a>
+                <a class="btn btn-sm <?= akses_edit_dibuka(!empty($k['dari_retur']) ? 'retur_header' : 'komplain_header', (int)$k['id']) ? 'btn-outline-primary' : 'btn-outline-secondary' ?>" href="<?= BASE_URL ?>produksi_retur.php?act=form<?= !empty($k['dari_retur']) ? '&retur_id=' . (int) $k['id'] : '&id=' . (int) $k['id'] ?>"><?= akses_edit_dibuka(!empty($k['dari_retur']) ? 'retur_header' : 'komplain_header', (int)$k['id']) ? 'Edit' : 'Lihat' ?></a>
               <?php endif; ?>
               <?php if (!empty($k['bon_no'])): ?>
                 <a class="btn btn-sm btn-outline-success" href="<?= BASE_URL ?>bon_retur.php?id=<?= (int) $k['prod_id'] ?>">View Bon</a>

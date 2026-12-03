@@ -34,14 +34,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
 
     try {
         $pdo->beginTransaction();
+        $aksesIds = akses_mulai_update($pdo, 'qc_header', $prodId);
+        $editClosed = (bool) $aksesIds;
         $exist = $pdo->prepare('SELECT id FROM qc_header WHERE produksi_header_id=? ORDER BY id DESC LIMIT 1');
         $exist->execute([$prodId]);
         $qcId = (int) $exist->fetchColumn();
 
+        if ($editClosed) {
+            $q=$pdo->prepare('SELECT id FROM produksi_detail WHERE produksi_header_id=? ORDER BY id'); $q->execute([$prodId]);
+            $expected=array_map('intval',$q->fetchAll(PDO::FETCH_COLUMN));
+            $submitted=array_map('intval',array_keys($lolos)); sort($expected); sort($submitted);
+            if (!$expected || $expected!==$submitted) { throw new PDOException('Detail input berubah atau tidak lengkap. Muat ulang form.'); }
+            foreach ($lolos as $v) { if (!is_scalar($v) || !is_numeric($v) || !is_finite((float)$v) || (float)$v<0) { throw new PDOException('Jumlah tidak valid.'); } }
+        }
+        if ($editClosed && !$qcId) { throw new PDOException('Data qc existing tidak ditemukan.'); }
         if ($qcId) {
-            $pdo->prepare('UPDATE qc_header SET tgl_verifikasi=?, jumlah_lolos=?, status=?, catatan=?, modified_by=?, modified_at=? WHERE id=?')
-                ->execute([$tgl, $total, $total > 0 ? 'gudang' : 'gagal', $catatan, user_id(), date('Y-m-d H:i:s'), $qcId]);
-            $pdo->prepare('DELETE FROM qc_detail WHERE qc_header_id=?')->execute([$qcId]);
+            $pdo->prepare('UPDATE qc_header SET tgl_verifikasi=?, jumlah_lolos=?, status=CASE WHEN ?=1 THEN status ELSE ? END, catatan=?, modified_by=?, modified_at=? WHERE id=?')
+                ->execute([$tgl, $total, (int)$editClosed, $total > 0 ? 'gudang' : 'gagal', $catatan, user_id(), date('Y-m-d H:i:s'), $qcId]);
+            if (!$editClosed) { $pdo->prepare('DELETE FROM qc_detail WHERE qc_header_id=?')->execute([$qcId]); }
         } else {
             $pdo->prepare('INSERT INTO qc_header
                 (produksi_header_id, no_spk, tgl_verifikasi, jumlah_lolos, status, catatan, created_by, modified_by, created_at, modified_at)
@@ -56,20 +66,30 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
         $details->execute([$prodId]);
         foreach ($details->fetchAll() as $d) {
             $val = (float) ($lolos[$d['id']] ?? 0);
-            $ins->execute([$qcId, $d['id'], max(0, $val), user_id(), user_id()]);
+            if ($editClosed) {
+                $q=$pdo->prepare('SELECT id FROM qc_detail WHERE qc_header_id=? AND produksi_detail_id=? FOR UPDATE'); $q->execute([$qcId,$d['id']]);
+                $ids=$q->fetchAll(PDO::FETCH_COLUMN); if (count($ids)!==1) { throw new PDOException('Relasi detail qc tidak lengkap atau ganda.'); }
+                $pdo->prepare('UPDATE qc_detail SET jumlah_lolos=?,modified_by=?,modified_at=NOW() WHERE id=?')->execute([max(0,$val),user_id(),$ids[0]]);
+            } else { $ins->execute([$qcId, $d['id'], max(0, $val), user_id(), user_id()]); }
         }
 
         if ($total > 0) {
-            set_do_status((int) $prod['do_id'], 'gudang');
+            if (!$editClosed) { set_do_status((int) $prod['do_id'], 'gudang'); }
             $ket = 'QC lolos ' . format_angka($total) . ' dari SPK ' . $prod['no_spk'] . ' - diteruskan ke gudang';
         } else {
-            set_do_status((int) $prod['do_id'], 'gagal');
+            if (!$editClosed) { set_do_status((int) $prod['do_id'], 'gagal'); }
             $ket = 'QC tidak ada yang lolos - proses dihentikan, tidak diteruskan ke gudang';
         }
-        track((int) $prod['do_id'], 'qc', $ket);
+        track((int) $prod['do_id'], 'qc', $editClosed ? 'Koreksi data QC CLOSE (akses edit).' : $ket);
+        if ($editClosed) {
+            $q=$pdo->prepare('SELECT COUNT(*) FROM qc_detail WHERE qc_header_id=?'); $q->execute([$qcId]); $existingCount=(int)$q->fetchColumn();
+            $q=$pdo->prepare('SELECT COUNT(*) FROM produksi_detail WHERE produksi_header_id=?'); $q->execute([$prodId]);
+            if (!$existingCount || $existingCount!==(int)$q->fetchColumn()) { throw new PDOException('Relasi detail existing tidak lengkap atau ganda.'); }
+        }
+        akses_selesai_update($pdo, $aksesIds);
         $pdo->commit();
-        set_flash($total > 0 ? 'Verifikasi QC tersimpan. Barang diteruskan ke Gudang.' : 'Tidak ada barang lolos QC. Proses dihentikan.', $total > 0 ? 'success' : 'warning');
-        redirect('qc.php');
+        set_flash($editClosed ? 'Koreksi QC tersimpan. Akses edit ditutup.' : ($total > 0 ? 'Verifikasi QC tersimpan. Barang diteruskan ke Gudang.' : 'Tidak ada barang lolos QC. Proses dihentikan.'), $editClosed || $total > 0 ? 'success' : 'warning');
+        redirect('qc.php' . ($editClosed ? '?status=close' : ''));
     } catch (PDOException $ex) {
         if ($pdo->inTransaction()) { $pdo->rollBack(); }
         set_flash('Gagal menyimpan: ' . $ex->getMessage(), 'danger');
@@ -92,7 +112,7 @@ $details = [];
 $qcData = null;
 $qcRows = [];
 if ($act === 'form' && $id > 0) {
-    $stmt = $pdo->prepare('SELECT p.*, d.no_do, d.customer, d.jumlah AS do_jumlah, d.satuan, d.tgl_ambil, d.id AS do_id, d.file_do
+    $stmt = $pdo->prepare('SELECT p.*, d.no_do, d.customer, d.jumlah AS do_jumlah, d.satuan, d.tgl_ambil, d.id AS do_id, d.status AS do_status, d.file_do
                            FROM produksi_header p JOIN do_header d ON d.id=p.do_header_id WHERE p.id=?');
     $stmt->execute([$id]);
     $prod = $stmt->fetch();
@@ -231,7 +251,7 @@ require __DIR__ . '/header.php';
                       <a class="btn btn-sm btn-primary" href="<?= BASE_URL ?>qc.php?act=form&id=<?= (int)$row['id'] ?>">
                         <?= (int)$row['sudah'] > 0 ? 'Koreksi' : 'Verifikasi' ?></a>
                     <?php else: ?>
-                      <a class="btn btn-sm btn-outline-secondary" href="<?= BASE_URL ?>qc.php?act=form&id=<?= (int)$row['id'] ?>">Lihat</a>
+                      <a class="btn btn-sm <?= akses_edit_dibuka('qc_header', (int)$row['id']) ? 'btn-outline-primary' : 'btn-outline-secondary' ?>" href="<?= BASE_URL ?>qc.php?act=form&id=<?= (int)$row['id'] ?>"><?= akses_edit_dibuka('qc_header', (int)$row['id']) ? 'Edit' : 'Lihat' ?></a>
                     <?php endif; ?>
                   </td>
                 </tr>

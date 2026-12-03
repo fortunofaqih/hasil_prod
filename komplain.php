@@ -9,6 +9,63 @@ $id = (int) ($_GET['id'] ?? 0);
 $satuanList = ['roll', 'bal', 'KG', 'lembar'];
 $kategoriList = ['HD', 'HD POTONG', 'HD ROLL', 'PP', 'PP POTONG', 'PP ROLL', 'PE', 'PE POTONG', 'PE ROLL'];
 
+// Catatan Marketing independen dari Request Edit dan status transaksi.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save_ket_lainnya') {
+    if (!csrf_check()) { set_flash('Token tidak valid.', 'danger'); redirect('komplain.php'); }
+    $sumber = post('sumber');
+    $targetId = (int) post('target_id');
+    $catatan = post('ket_lainnya');
+    $filter = post('filter_status') === 'close' ? 'close' : 'open';
+    $back = 'komplain.php?status=' . $filter . ($sumber === 'retur' ? '&tab=konfirmasi' : '');
+    if (!in_array($sumber, ['komplain', 'retur'], true) || $targetId <= 0 || !is_string($_POST['ket_lainnya'] ?? null) || strlen($catatan) > 65535) {
+        set_flash('Catatan tidak valid atau melebihi kapasitas TEXT (65.535 byte).', 'danger'); redirect($back);
+    }
+    // Nama tabel berasal dari whitelist, bukan input bebas. Retur harus mandiri.
+    $table = $sumber === 'komplain' ? 'komplain_header' : 'retur_header';
+    $where = 'id=?' . ($sumber === 'retur' ? ' AND komplain_id IS NULL' : '');
+    try {
+        $pdo->beginTransaction();
+        $cek = $pdo->prepare("SELECT id FROM $table WHERE $where FOR UPDATE");
+        $cek->execute([$targetId]);
+        if (!$cek->fetchColumn()) {
+            $pdo->rollBack(); set_flash('Data tidak ditemukan.', 'danger'); redirect($back);
+        }
+        $pdo->prepare("UPDATE $table SET ket_lainnya=?, ket_lainnya_by=?, ket_lainnya_at=NOW(), modified_at=modified_at WHERE $where")
+            ->execute([$catatan === '' ? null : $catatan, user_id(), $targetId]);
+        $pdo->commit();
+        set_flash('Ket. Lainnya berhasil disimpan.');
+    } catch (PDOException $ex) {
+        if ($pdo->inTransaction()) { $pdo->rollBack(); }
+        set_flash('Gagal menyimpan Ket. Lainnya: ' . $ex->getMessage(), 'danger');
+    }
+    redirect($back);
+}
+
+function render_ket_lainnya(array $r, string $sumber, string $filter): void {
+    $catatan = (string) ($r['ket_lainnya'] ?? '');
+    $ada = $catatan !== '';
+    ?>
+    <td style="min-width:240px;max-width:360px">
+      <form method="post" action="" class="ket-lainnya-form">
+        <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+        <input type="hidden" name="action" value="save_ket_lainnya">
+        <input type="hidden" name="sumber" value="<?= e($sumber) ?>">
+        <input type="hidden" name="target_id" value="<?= (int) $r['id'] ?>">
+        <input type="hidden" name="filter_status" value="<?= e($filter) ?>">
+        <textarea class="form-control form-control-sm" name="ket_lainnya" rows="3" aria-label="Ket. Lainnya" placeholder="Contoh: barang sudah direvisi siap kirim customer" <?= $ada ? 'readonly' : '' ?>><?= e($catatan) ?></textarea>
+        <div class="d-flex gap-1 mt-1">
+          <button type="button" class="btn btn-sm btn-outline-primary ket-edit <?= $ada ? '' : 'd-none' ?>">Edit</button>
+          <button type="submit" class="btn btn-sm btn-success ket-save <?= $ada ? 'd-none' : '' ?>">Simpan</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary ket-cancel d-none">Batal</button>
+        </div>
+        <?php if (!empty($r['ket_lainnya_at'])): ?>
+          <div class="small text-mute mt-1"><?= e(user_nama($r['ket_lainnya_by'] ?? null)) ?> &middot; <?= e(format_waktu($r['ket_lainnya_at'])) ?></div>
+        <?php endif; ?>
+      </form>
+    </td>
+    <?php
+}
+
 // Konfirmasi marketing atas retur mandiri satpam.
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'confirm_retur') {
     if (!csrf_check()) { set_flash('Token tidak valid.', 'danger'); redirect('komplain.php'); }
@@ -77,12 +134,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
 
     try {
         $pdo->beginTransaction();
+        $aksesIds = $editId > 0 ? akses_mulai_update($pdo, 'komplain_header', $editId) : [];
         if ($editId > 0) {
             $old = $pdo->prepare('SELECT bukti_keluhan, bukti_selesai FROM komplain_header WHERE id=?');
             $old->execute([$editId]); $existing = $old->fetch();
-            $fields = 'no_sj=?, customer=?, tgl_komplain=?, kategori=?, tgl_kirim=?, no_mcp=?, jenis=?, status=?, keterangan_selesai=?, modified_by=?, modified_at=?';
+            $fields = 'no_sj=?, customer=?, tgl_komplain=?, kategori=?, tgl_kirim=?, no_mcp=?, jenis=?, status=?, modified_by=?, modified_at=?';
             $params = [$noSj, post('customer'), post('tgl_komplain'), $kategori, $tglKirim, $noMcp, $jenis,
-                'open', post('keterangan_selesai'), user_id(), date('Y-m-d H:i:s')];
+                ($aksesIds ? 'closed' : 'open'), user_id(), date('Y-m-d H:i:s')];
             if ($buktiKeluhan) { $fields .= ', bukti_keluhan=?'; $params[] = $buktiKeluhan; }
             if ($buktiSelesai) { $fields .= ', bukti_selesai=?'; $params[] = $buktiSelesai; }
             $params[] = $editId;
@@ -96,7 +154,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,NOW(),NOW())')
                 ->execute([$noKomplain, $noSj, post('customer'), post('tgl_komplain'), $kategori, $tglKirim, $noMcp, $jenis,
                     'open', $buktiKeluhan, $buktiSelesai,
-                    post('keterangan_selesai'), user_id(), user_id()]);
+                    null, user_id(), user_id()]);
             $komplainId = (int) $pdo->lastInsertId();
         }
 
@@ -108,13 +166,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
             $ins->execute([$komplainId, trim((string) $uk), (float) ($jumlahArr[$i] ?? 0),
                 (float) ($kgArr[$i] ?? 0), $satuanArr[$i] ?? 'roll', $ketArr[$i] ?? '', user_id(), user_id()]);
         }
+        akses_selesai_update($pdo, $aksesIds);
         $pdo->commit();
         if ($editId && $buktiKeluhan && !empty($existing['bukti_keluhan'])) {
             @unlink(UPLOAD_KOMPLAIN_DIR . $existing['bukti_keluhan']);
         }
-        set_flash($jenis === 'komplain_saja'
+        set_flash($aksesIds ? 'Perubahan tersimpan. Akses edit ditutup; status komplain tetap CLOSE.' : ($jenis === 'komplain_saja'
             ? 'Komplain tersimpan. Status OPEN, menunggu Tindakan Selanjutnya dari Admin Produksi.'
-            : 'Komplain retur dikirim ke Admin Produksi dan dibagikan ke Satpam & Gudang.');
+            : 'Komplain retur dikirim ke Admin Produksi dan dibagikan ke Satpam & Gudang.'));
         redirect('komplain.php');
     } catch (PDOException $ex) {
         if ($pdo->inTransaction()) { $pdo->rollBack(); }
@@ -128,7 +187,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'delete') {
     $hapus = (int) post('id');
     $row = $pdo->prepare('SELECT bukti_keluhan, bukti_selesai, created_by, status FROM komplain_header WHERE id=?');
     $row->execute([$hapus]); $k = $row->fetch();
-    tolak_jika_closed($k['status'] ?? '', 'komplain.php', 'komplain_header', $hapus);
+    if ($k && !status_is_open($k['status'])) { set_flash('Data CLOSE tidak dapat dihapus.', 'danger'); redirect('komplain.php'); }
     if ($k && ((int)$k['created_by'] === user_id() || $user['role'] === 'admin')) {
         $pdo->prepare('DELETE FROM komplain_header WHERE id=?')->execute([$hapus]);
         if ($k['bukti_keluhan']) { @unlink(UPLOAD_KOMPLAIN_DIR . $k['bukti_keluhan']); }
@@ -138,9 +197,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'delete') {
     redirect('komplain.php');
 }
 
-$list = $pdo->query('SELECT k.*, (SELECT COUNT(*) FROM komplain_detail d WHERE d.komplain_header_id=k.id) AS item_count,
-                     (SELECT d.tindakan FROM komplain_tindakan_header h JOIN komplain_tindakan_detail d ON d.komplain_tindakan_header_id=h.id WHERE h.komplain_id=k.id ORDER BY h.id DESC LIMIT 1) AS tindakan_produksi
-                     FROM komplain_header k ORDER BY k.id DESC')->fetchAll();
+$sqlPenyelesaian = "CASE WHEN k.jenis='retur' THEN
+        (SELECT CASE p.jenis_selesai
+            WHEN 'revisi' THEN 'Revisi'
+            WHEN 'afal' THEN 'Afal'
+            WHEN 'masuk stok' THEN 'Masuk Stok'
+            WHEN 'other' THEN COALESCE(NULLIF(TRIM(p.jenis_selesai_lain), ''), 'Other')
+            ELSE NULL END
+         FROM produksi_retur_header p
+         WHERE p.komplain_id=k.id OR EXISTS (
+             SELECT 1 FROM retur_header rr WHERE rr.id=p.retur_id AND rr.komplain_id=k.id
+         )
+         ORDER BY p.id DESC LIMIT 1)
+    ELSE
+        (SELECT d.tindakan FROM komplain_tindakan_header h
+         JOIN komplain_tindakan_detail d ON d.komplain_tindakan_header_id=h.id
+         WHERE h.komplain_id=k.id ORDER BY h.id DESC, d.id DESC LIMIT 1)
+    END";
+$list = $pdo->query("SELECT k.*, (SELECT COUNT(*) FROM komplain_detail d WHERE d.komplain_header_id=k.id) AS item_count,
+    $sqlPenyelesaian AS tindakan_produksi
+    FROM komplain_header k ORDER BY k.id DESC")->fetchAll();
 $returTerkait = $pdo->query("SELECT r.no_retur, r.no_sj, r.customer, r.tgl_kembali, r.alasan, r.status
                              FROM retur_header r WHERE r.alasan='keluhan mutu' ORDER BY r.id DESC")->fetchAll();
 $returMandiri = $pdo->query("SELECT r.*,
@@ -149,7 +225,7 @@ $returMandiri = $pdo->query("SELECT r.*,
 
 $edit = null; $editItems = [];
 if ($act === 'form' && $id > 0) {
-    $stmt = $pdo->prepare('SELECT * FROM komplain_header WHERE id=?');
+    $stmt = $pdo->prepare("SELECT k.*, $sqlPenyelesaian AS tindakan_produksi FROM komplain_header k WHERE k.id=?");
     $stmt->execute([$id]); $edit = $stmt->fetch();
     if ($edit) {
         $stmt = $pdo->prepare('SELECT * FROM komplain_detail WHERE komplain_header_id=? ORDER BY id');
@@ -158,6 +234,7 @@ if ($act === 'form' && $id > 0) {
 }
 
 $statusSekarang = status_filter();
+$tabKonfirmasiAktif = ($_GET['tab'] ?? '') === 'konfirmasi';
 $tabsStatus = status_tabs_dari(array_merge($list, $returMandiri), $statusSekarang);
 $list = status_pisah($list, $statusSekarang);
 $returMandiri = status_pisah($returMandiri, $statusSekarang);
@@ -276,8 +353,8 @@ require __DIR__ . '/header.php';
             <?php endif; ?>
           </div>
           <div class="col-12">
-            <label class="form-label">Keterangan Penyelesaian</label>
-            <textarea class="form-control" name="keterangan_selesai" rows="2"><?= e($edit['keterangan_selesai'] ?? '') ?></textarea>
+            <label class="form-label">Penyelesaian produksi (diisi oleh produksi)</label>
+            <textarea class="form-control" rows="3" readonly placeholder="Belum ada penyelesaian dari Produksi"><?= e($edit['tindakan_produksi'] ?? '') ?></textarea>
           </div>
         </div>
       </div>
@@ -293,14 +370,14 @@ require __DIR__ . '/header.php';
   </div>
 
   <ul class="nav nav-tabs flex-nowrap overflow-auto" role="tablist">
-    <li class="nav-item"><button class="nav-link active" type="button" data-bs-toggle="tab" data-bs-target="#tabKomplain">Komplain Mutu <span class="badge bg-secondary"><?= count($list) ?></span></button></li>
-    <li class="nav-item"><button class="nav-link" type="button" data-bs-toggle="tab" data-bs-target="#tabKonfirmasi">Konfirmasi Retur Satpam <span class="badge bg-warning text-dark"><?= count($returMandiri) ?></span></button></li>
+    <li class="nav-item"><button class="nav-link <?= $tabKonfirmasiAktif ? '' : 'active' ?>" type="button" data-bs-toggle="tab" data-bs-target="#tabKomplain">Komplain Mutu <span class="badge bg-secondary"><?= count($list) ?></span></button></li>
+    <li class="nav-item"><button class="nav-link <?= $tabKonfirmasiAktif ? 'active' : '' ?>" type="button" data-bs-toggle="tab" data-bs-target="#tabKonfirmasi">Konfirmasi Retur Satpam <span class="badge bg-warning text-dark"><?= count($returMandiri) ?></span></button></li>
     <li class="nav-item"><button class="nav-link" type="button" data-bs-toggle="tab" data-bs-target="#tabInfo">Info Keluhan Mutu <span class="badge bg-info text-dark"><?= count($returTerkait) ?></span></button></li>
   </ul>
 
   <div class="tab-content pt-3">
   <?= $tabsStatus ?>
-  <div class="tab-pane fade" id="tabKonfirmasi">
+  <div class="tab-pane fade <?= $tabKonfirmasiAktif ? 'show active' : '' ?>" id="tabKonfirmasi">
   <div class="card card-mcp border-warning">
     <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
       <span>Barang Kembalian Input Mandiri Satpam <span class="badge bg-warning text-dark"><?= count($returMandiri) ?></span></span>
@@ -309,8 +386,8 @@ require __DIR__ . '/header.php';
     <div class="card-body p-0">
       <?php if (!$returMandiri): ?><div class="empty-state">Tidak ada barang kembalian yang diinput mandiri oleh satpam.</div>
       <?php else: ?>
-        <div class="table-responsive-mcp"><table data-scalable data-search-placeholder="Cari no. retur / SJ / customer..." class="table table-mcp mb-0" style="min-width:1000px">
-          <thead><tr><th>No. Retur</th><th>No. SJ</th><th>Nopol</th><th>Sopir</th><th>Customer</th><th>Alasan</th><th> Jml Item</th><th>Konfirmasi Marketing</th><th>Aksi</th></tr></thead>
+        <div class="table-responsive-mcp"><table data-scalable data-search-placeholder="Cari no. retur / SJ / customer..." class="table table-mcp mb-0" style="min-width:1280px">
+          <thead><tr><th>No. Retur</th><th>No. SJ</th><th>Nopol</th><th>Sopir</th><th>Customer</th><th>Alasan</th><th> Jml Item</th><th>Konfirmasi Marketing</th><th>Ket. Lainnya</th><th>Aksi</th></tr></thead>
           <tbody>
             <?php foreach ($returMandiri as $r): ?>
               <tr>
@@ -329,6 +406,7 @@ require __DIR__ . '/header.php';
                     <span class="badge bg-secondary">Menunggu konfirmasi</span>
                   <?php endif; ?>
                 </td>
+                <?php render_ket_lainnya($r, 'retur', $statusSekarang); ?>
                 <td class="action-col">
                   <form method="post" action="" class="d-inline">
                     <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
@@ -367,14 +445,14 @@ require __DIR__ . '/header.php';
   </div>
   </div>
 
-  <div class="tab-pane fade show active" id="tabKomplain">
+  <div class="tab-pane fade <?= $tabKonfirmasiAktif ? '' : 'show active' ?>" id="tabKomplain">
   <div class="card card-mcp">
     <div class="card-header">Laporan Komplain</div>
     <div class="card-body p-0">
     <?php if (!$list): ?><div class="empty-state">Belum ada komplain.</div>
     <?php else: ?>
-    <div class="table-responsive-mcp"><table data-scalable data-search-placeholder="Cari data..." class="table table-mcp mb-0" style="min-width:1180px">
-          <thead><tr><th>No. Komplain</th><th>No. SJ</th><th>Customer</th><th>Kategori</th><th>Tgl Kirim</th><th>No. MCP</th><th>Jenis</th><th>Jml Item</th><th>Status</th><th>Tindakan Produksi</th><th>Aksi</th></tr></thead>
+    <div class="table-responsive-mcp"><table data-scalable data-search-placeholder="Cari data..." class="table table-mcp mb-0" style="min-width:1460px">
+          <thead><tr><th>No. Komplain</th><th>No. SJ</th><th>Customer</th><th>Kategori</th><th>Tgl Kirim</th><th>No. MCP</th><th>Jenis</th><th>Jml Item</th><th>Status</th><th>Penyelesaian</th><th>Ket. Lainnya</th><th>Aksi</th></tr></thead>
           <tbody>
             <?php foreach ($list as $k): ?>
               <tr>
@@ -385,6 +463,7 @@ require __DIR__ . '/header.php';
                 <td><?= $k['jenis'] === 'retur' ? '<span class="badge bg-danger">Retur</span>' : 'Komplain saja' ?></td>
                 <td><?= e(ringkasan_item('komplain_detail', 'komplain_header_id', (int)$k['id'])) ?></td><td><?= status_tiket($k['status']) ?></td>
                                 <td class="small"><?= e($k['tindakan_produksi'] ?: '-') ?></td>
+                                <?php render_ket_lainnya($k, 'komplain', $statusSekarang); ?>
                                 <td class="action-col">
                   <?php if (status_is_open($k['status'])): ?>
                   <a class="btn btn-sm btn-outline-primary" href="<?= BASE_URL ?>komplain.php?act=form&id=<?= (int)$k['id'] ?>">Edit</a>
@@ -394,7 +473,7 @@ require __DIR__ . '/header.php';
                     <button class="btn btn-sm btn-outline-danger" data-confirm="Hapus komplain ini?" type="submit">Delete</button>
                   </form>
                   <?php else: ?>
-                    <a class="btn btn-sm btn-outline-secondary" href="<?= BASE_URL ?>komplain.php?act=form&id=<?= (int)$k['id'] ?>">Lihat</a>
+                    <a class="btn btn-sm <?= akses_edit_dibuka('komplain_header', (int) $k['id']) ? 'btn-outline-primary' : 'btn-outline-secondary' ?>" href="<?= BASE_URL ?>komplain.php?act=form&id=<?= (int)$k['id'] ?>"><?= akses_edit_dibuka('komplain_header', (int) $k['id']) ? 'Edit' : 'Lihat' ?></a>
                   <?php endif; ?>
                 </td>
               </tr>
@@ -407,6 +486,13 @@ require __DIR__ . '/header.php';
   </div>
 </section>
 <script>
+document.querySelectorAll('.ket-lainnya-form').forEach(form => {
+  const field = form.querySelector('textarea');
+  const edit = form.querySelector('.ket-edit'), save = form.querySelector('.ket-save'), cancel = form.querySelector('.ket-cancel');
+  const original = field.value;
+  edit.addEventListener('click', () => { field.readOnly = false; edit.classList.add('d-none'); save.classList.remove('d-none'); cancel.classList.remove('d-none'); field.focus(); });
+  cancel.addEventListener('click', () => { field.value = original; field.readOnly = true; edit.classList.remove('d-none'); save.classList.add('d-none'); cancel.classList.add('d-none'); });
+});
 document.getElementById('tambahItem')?.addEventListener('click', function () {
   const tbody = document.querySelector('#itemTable tbody');
   const row = tbody.querySelector('.item-row').cloneNode(true);
