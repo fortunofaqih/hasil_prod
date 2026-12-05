@@ -35,6 +35,35 @@ function pr_retur_gate_status(int $tercatat, int $mutu, int $siap): string {
     return '';
 }
 
+// Detail produksi tanpa retur bersifat opsional; baris kosong tidak disimpan.
+function pr_detail_saja($rows): array {
+    if (!is_array($rows) || count($rows) > 50) { throw new InvalidArgumentException('Detail Produksi maksimal 50 baris.'); }
+    $limits = ['no_mesin'=>50, 'nama_operator'=>100, 'nama_mandor'=>100, 'nama_kabag'=>100, 'nama_qc'=>100];
+    $totals = ['bruto'=>0, 'bobin'=>0, 'netto'=>0];
+    $keys = array_merge(['tgl_produksi','shift'], array_keys($limits), array_keys($totals));
+    $result = [];
+    foreach ($rows as $row) {
+        if (!is_array($row)) { throw new InvalidArgumentException('Detail Produksi tidak valid.'); }
+        $clean = [];
+        foreach ($keys as $key) {
+            $value = $row[$key] ?? '';
+            if (!is_string($value)) { throw new InvalidArgumentException('Detail Produksi tidak valid.'); }
+            $clean[$key] = trim($value);
+        }
+        if (!array_filter($clean, static fn($v) => $v !== '')) { continue; }
+        $valid = !in_array('', $clean, true);
+        $dt = DateTimeImmutable::createFromFormat('!Y-m-d', $clean['tgl_produksi']);
+        $valid = $valid && $dt && $dt->format('Y-m-d') === $clean['tgl_produksi'] && in_array($clean['shift'], ['1','2','3'], true);
+        foreach ($limits as $key=>$limit) { if (strlen($clean[$key]) > $limit) { $valid = false; } }
+        foreach ($totals as $key=>$total) { if (!preg_match('/^\d{1,10}(?:\.\d{1,2})?$/D', $clean[$key])) { $valid = false; } }
+        if (!$valid) { throw new InvalidArgumentException('Lengkapi seluruh field Detail Produksi yang diisi, atau kosongkan baris tersebut.'); }
+        foreach ($totals as $key=>$total) { $totals[$key] += (int) round((float)$clean[$key]*100); }
+        $result[] = $clean;
+    }
+    foreach ($totals as $total) { if ($total > 999999999999) { throw new InvalidArgumentException('Total berat melebihi kapasitas.'); } }
+    return $result;
+}
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save_tindakan_saja') {
     if (!csrf_check()) { set_flash('Token tidak valid.', 'danger'); redirect('produksi_retur.php'); }
     $kid = (int) post('komplain_id');
@@ -44,6 +73,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save_tindakan_s
     if ($tindakan === '' || $tgl === '') {
         set_flash('Tanggal dan Tindakan selanjutnya wajib diisi.', 'danger');
         redirect($balikSaja);
+    }
+    try {
+        $detailSaja = pr_detail_saja($_POST['detail_produksi_saja'] ?? []);
+        $detailSajaJson = $detailSaja ? json_encode($detailSaja, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) : null;
+    } catch (InvalidArgumentException | JsonException $ex) {
+        set_flash($ex->getMessage(), 'danger'); redirect($balikSaja);
     }
     $k = $pdo->prepare("SELECT * FROM komplain_header WHERE id=? AND jenis='komplain_saja'");
     $k->execute([$kid]); $komplainSajaPost = $k->fetch();
@@ -56,14 +91,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save_tindakan_s
         $ex->execute([$kid]);
         $headId = (int) $ex->fetchColumn();
         if ($headId) {
-            $pdo->prepare("UPDATE komplain_tindakan_header SET tgl_tindakan=?, status='closed', modified_by=?, modified_at=? WHERE id=?")
-                ->execute([$tgl, user_id(), date('Y-m-d H:i:s'), $headId]);
+            $pdo->prepare("UPDATE komplain_tindakan_header SET tgl_tindakan=?, detail_produksi_json=?, status='closed', modified_by=?, modified_at=? WHERE id=?")
+                ->execute([$tgl, $detailSajaJson, user_id(), date('Y-m-d H:i:s'), $headId]);
             $pdo->prepare('DELETE FROM komplain_tindakan_detail WHERE komplain_tindakan_header_id=?')->execute([$headId]);
         } else {
             $pdo->prepare("INSERT INTO komplain_tindakan_header
-                (komplain_id, tgl_tindakan, status, created_by, modified_by, created_at, modified_at)
-                VALUES (?,?,'closed',?,?,NOW(),NOW())")
-                ->execute([$kid, $tgl, user_id(), user_id()]);
+                (komplain_id, tgl_tindakan, detail_produksi_json, status, created_by, modified_by, created_at, modified_at)
+                VALUES (?,?,?,'closed',?,?,NOW(),NOW())")
+                ->execute([$kid, $tgl, $detailSajaJson, user_id(), user_id()]);
             $headId = (int) $pdo->lastInsertId();
         }
         $pdo->prepare('INSERT INTO komplain_tindakan_detail
@@ -291,8 +326,10 @@ $komplainSajaList = $pdo->query("SELECT k.*, (SELECT h.id FROM komplain_tindakan
                                  FROM komplain_header k WHERE k.jenis='komplain_saja' ORDER BY k.id DESC")->fetchAll();
 
 $statusSekarang = status_filter();
-$tabsStatus = status_tabs_dari($list, $statusSekarang);
+// Hitung kedua antrean sebelum filter; info bersama Satpam tidak ikut dihitung.
+$tabsStatus = status_tabs_dari(array_merge($list, $komplainSajaList), $statusSekarang);
 $list = status_pisah($list, $statusSekarang);
+$komplainSajaList = status_pisah($komplainSajaList, $statusSekarang);
 $returSemua = status_pisah($returSemua, $statusSekarang);
 
 $komplain = null; $items = []; $tindakan = []; $penyebab = []; $head = null; $returKeluhan = [];
@@ -364,24 +401,58 @@ if ($act === 'form' && $komplain) {
     }
 }
 
+$detailSajaRows = [[]];
+$itemsSaja = [];
 $komplainSaja = null; $tindakanSaja = ''; $tindakanSajaTgl = date('Y-m-d');
 if ($act === 'form_saja' && $id > 0) {
     $qs = $pdo->prepare("SELECT * FROM komplain_header WHERE id=? AND jenis='komplain_saja'");
     $qs->execute([$id]); $komplainSaja = $qs->fetch();
     if ($komplainSaja) {
+        $qi = $pdo->prepare('SELECT ukuran, keterangan FROM komplain_detail WHERE komplain_header_id=? ORDER BY id');
+        $qi->execute([$id]); $itemsSaja = $qi->fetchAll();
         $qh = $pdo->prepare('SELECT * FROM komplain_tindakan_header WHERE komplain_id=? ORDER BY id DESC LIMIT 1');
         $qh->execute([$id]); $th = $qh->fetch();
         if ($th) {
             $tindakanSajaTgl = $th['tgl_tindakan'];
+            $savedSaja = json_decode($th['detail_produksi_json'] ?? '[]', true);
+            if (is_array($savedSaja) && $savedSaja) { $detailSajaRows = $savedSaja; }
             $qd = $pdo->prepare('SELECT tindakan FROM komplain_tindakan_detail WHERE komplain_tindakan_header_id=? ORDER BY id DESC LIMIT 1');
             $qd->execute([(int) $th['id']]); $tindakanSaja = (string) $qd->fetchColumn();
         }
     }
 }
 
+// Master mesin lintas database: hanya ID mesin aktif, dibaca saat form dibuka.
+// Nama database dapat dioverride melalui konstanta MASTER_MESIN_DB di config.php.
+$masterMesin = [];
+$masterMesinWarning = '';
+if (($act === 'form' && $komplain) || ($act === 'form_saja' && $komplainSaja)) {
+    $masterMesinDb = defined('MASTER_MESIN_DB') ? (string) constant('MASTER_MESIN_DB') : 'mutiarac_db_purchase_system_13112026';
+    try {
+        if (!preg_match('/^[A-Za-z0-9_]+$/D', $masterMesinDb)) {
+            throw new InvalidArgumentException('Nama database master mesin tidak valid.');
+        }
+        $masterMesin = $pdo->query("SELECT DISTINCT TRIM(id_mesin) AS id_mesin
+            FROM `$masterMesinDb`.`master_mesin`
+            WHERE active=1 AND TRIM(id_mesin)<>'' ORDER BY id_mesin ASC")->fetchAll(PDO::FETCH_COLUMN);
+        if (!$masterMesin) { $masterMesinWarning = 'Master mesin aktif kosong. No. Mesin dapat diisi manual.'; }
+    } catch (PDOException | InvalidArgumentException $ex) {
+        error_log('Master mesin: ' . $ex->getMessage());
+        $masterMesinWarning = 'Master mesin tidak tersedia. No. Mesin dapat diisi manual.';
+    }
+}
+
 $pageTitle = 'Retur Produksi';
 require __DIR__ . '/header.php';
 ?>
+
+<?php if (($act === 'form' && $komplain) || ($act === 'form_saja' && $komplainSaja)): ?>
+  <datalist id="prMasterMesin">
+    <?php foreach ($masterMesin as $kodeMesin): ?>
+      <option value="<?= e((string) $kodeMesin) ?>"></option>
+    <?php endforeach; ?>
+  </datalist>
+<?php endif; ?>
 
 <?php if ($act === 'form_saja' && $komplainSaja): ?>
 <section>
@@ -402,12 +473,85 @@ require __DIR__ . '/header.php';
         <dl class="kv">
           <dt>Customer</dt><dd><?= e($komplainSaja['customer']) ?></dd>
           <dt>No. SJ</dt><dd><?= e($komplainSaja['no_sj']) ?></dd>
+          <dt>No. MCP</dt><dd><?= e(trim((string) ($komplainSaja['no_mcp'] ?? '')) ?: '-') ?></dd>
+          <dt>Ket. Keluhan</dt><dd style="white-space:pre-wrap;overflow-wrap:anywhere"><?php
+              $catatanKeluhan = [];
+              foreach ($itemsSaja as $itemKeluhan) {
+                  $ketKeluhan = trim((string) ($itemKeluhan['keterangan'] ?? ''));
+                  if ($ketKeluhan !== '') { $catatanKeluhan[] = (string) $itemKeluhan['ukuran'] . ' — ' . $ketKeluhan; }
+              }
+              echo e($catatanKeluhan ? implode("\n", $catatanKeluhan) : '-');
+          ?></dd>
           <dt>Jenis</dt><dd>Komplain saja (barang tetap diterima customer)</dd>
           <dt>Status</dt><dd><?= status_tiket($komplainSaja['status']) ?></dd>
           <dt>Keterangan Marketing</dt><dd><?= e($komplainSaja['keterangan_selesai'] ?: '-') ?></dd>
         </dl>
       </div>
     </div>
+    <div class="card card-mcp" id="detailProduksiCard">
+      <div class="card-header d-flex align-items-center justify-content-between gap-2">
+        <span>Detail Produksi (Opsional)</span>
+        <button type="button" class="btn btn-sm btn-outline-primary" id="prAddShift">+ Tambah Detail</button>
+      </div>
+      <div class="card-body">
+        <div class="small text-muted mb-3">Isi jika informasi tersedia. Jika diisi, lengkapi semua field pada baris tersebut; jika tidak tersedia, biarkan kosong.</div>
+        <?php if ($masterMesinWarning !== ''): ?>
+          <div class="alert alert-warning small py-2"><?= e($masterMesinWarning) ?></div>
+        <?php else: ?>
+          <div class="small text-muted mb-2">Ketik kode mesin untuk mencari pilihan master mesin aktif, atau isi manual bila diperlukan.</div>
+        <?php endif; ?>
+        <div id="prShiftRows">
+        <?php foreach ($detailSajaRows as $i=>$sr): ?>
+          <div class="pr-shift-row border rounded p-3 mb-3">
+            <div class="d-flex justify-content-between align-items-center mb-2"><strong class="pr-row-title">Detail <?= $i+1 ?></strong><button type="button" class="btn btn-sm btn-outline-danger pr-remove">Hapus</button></div>
+            <div class="row g-2">
+              <div class="col-12 col-sm-5 col-lg-3"><label class="form-label">Tanggal Produksi</label><input type="date" class="form-control" data-key="tgl_produksi" name="detail_produksi_saja[<?= $i ?>][tgl_produksi]" value="<?= e($sr['tgl_produksi'] ?? '') ?>"></div>
+              <div class="col-6 col-sm-3 col-lg-2"><label class="form-label">Shift</label><select class="form-select" data-key="shift" name="detail_produksi_saja[<?= $i ?>][shift]"><option value="">Pilih</option><?php foreach (['1','2','3'] as $sh): ?><option value="<?= $sh ?>" <?= ((string)($sr['shift'] ?? '') === $sh) ? 'selected' : '' ?>>Shift <?= $sh ?></option><?php endforeach; ?></select></div>
+              <div class="col-6 col-sm-4 col-lg-3"><label class="form-label">No. Mesin</label><div class="input-group pr-machine-wrap"><input class="form-control" data-key="no_mesin" autocomplete="off" placeholder="Ketik kode mesin..." name="detail_produksi_saja[<?= $i ?>][no_mesin]" maxlength="50" value="<?= e($sr['no_mesin'] ?? '') ?>"><button type="button" class="btn btn-outline-secondary pr-machine-toggle" aria-label="Tampilkan daftar mesin" aria-expanded="false" title="Pilih mesin">&#9662;</button></div></div>
+              <?php foreach (['nama_operator'=>'OP','nama_mandor'=>'MT','nama_kabag'=>'Kabag','nama_qc'=>'QC'] as $key=>$label): ?>
+                <div class="col-6 col-lg-2"><label class="form-label"><?= e($label) ?></label><input class="form-control" data-key="<?= e($key) ?>" name="detail_produksi_saja[<?= $i ?>][<?= e($key) ?>]" maxlength="100" value="<?= e($sr[$key] ?? '') ?>"></div>
+              <?php endforeach; ?>
+              <?php foreach (['bruto'=>'Bruto','bobin'=>'Bobin','netto'=>'Netto'] as $key=>$label): ?>
+                <div class="col-12 col-sm-4 col-lg-2"><label class="form-label"><?= e($label) ?> (KG)</label><input type="number" step="0.01" min="0" max="9999999999.99" class="form-control pr-weight" data-key="<?= e($key) ?>" name="detail_produksi_saja[<?= $i ?>][<?= e($key) ?>]" value="<?= e($sr[$key] ?? '') ?>"></div>
+              <?php endforeach; ?>
+            </div>
+          </div>
+        <?php endforeach; ?>
+        </div>
+        <div class="border rounded p-3 bg-light">
+          <strong>Total Detail Produksi</strong>
+          <div class="row g-2 mt-1">
+            <?php foreach (['bruto'=>'Bruto','bobin'=>'Bobin','netto'=>'Netto'] as $key=>$label): ?>
+              <div class="col-4"><div class="small">Total <?= e($label) ?></div><strong id="prTotal_<?= e($key) ?>">0,00</strong> KG</div>
+            <?php endforeach; ?>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script>
+    (() => {
+      const root = document.getElementById('prShiftRows'), add = document.getElementById('prAddShift');
+      const form = root.closest('form');
+      const fmt = new Intl.NumberFormat('id-ID',{minimumFractionDigits:2,maximumFractionDigits:2});
+      const rows = () => [...root.querySelectorAll('.pr-shift-row')];
+      const readonly = () => [...root.querySelectorAll('input,select')].some(el=>el.disabled || el.readOnly) || form.hasAttribute('data-readonly');
+      function refresh(){
+        const sums={bruto:0,bobin:0,netto:0};
+        rows().forEach((row,i)=>{
+          row.querySelector('.pr-row-title').textContent='Detail '+(i+1);
+          row.querySelectorAll('[data-key]').forEach(el=>{el.name=`detail_produksi_saja[${i}][${el.dataset.key}]`; if(el.classList.contains('pr-weight')) sums[el.dataset.key]+=Math.round((Number(el.value)||0)*100);});
+          const remove=row.querySelector('.pr-remove'); if(remove) remove.disabled=readonly();
+        });
+        add.disabled=rows().length>=50 || readonly();
+        Object.keys(sums).forEach(k=>document.getElementById('prTotal_'+k).textContent=fmt.format(sums[k]/100));
+
+      }
+      add.addEventListener('click',()=>{if(readonly()||rows().length>=50)return; const row=rows()[0].cloneNode(true); row.querySelectorAll('[data-key]').forEach(el=>{el.value=el.dataset.key==='tgl_produksi'?rows().at(-1).querySelector('[data-key="tgl_produksi"]').value:'';}); root.appendChild(row);refresh();});
+      root.addEventListener('click',ev=>{const btn=ev.target.closest('.pr-remove');if(btn&&!readonly()){const row=btn.closest('.pr-shift-row'); if(rows().length>1){row.remove();}else{row.querySelectorAll('[data-key]').forEach(el=>el.value='');}refresh();}});
+      root.addEventListener('input',refresh); refresh();
+      document.addEventListener('DOMContentLoaded',refresh);
+    })();
+    </script>
     <div class="card card-mcp">
       <div class="card-header">Tindakan Produksi</div>
       <div class="card-body">
@@ -451,6 +595,15 @@ require __DIR__ . '/header.php';
         <dl class="kv">
           <dt>Customer</dt><dd><?= e($komplain['customer']) ?></dd>
           <dt>No. SJ</dt><dd><?= e($komplain['no_sj']) ?></dd>
+          <dt>No. MCP</dt><dd><?= e(trim((string) ($komplain['no_mcp'] ?? '')) ?: '-') ?></dd>
+          <dt>Ket. Keluhan</dt><dd style="white-space:pre-wrap;overflow-wrap:anywhere"><?php
+              $catatanKeluhan = [];
+              foreach ($items as $itemKeluhan) {
+                  $ketKeluhan = trim((string) ($itemKeluhan['keterangan'] ?? ''));
+                  if ($ketKeluhan !== '') { $catatanKeluhan[] = (string) $itemKeluhan['ukuran'] . ' — ' . $ketKeluhan; }
+              }
+              echo e($catatanKeluhan ? implode("\n", $catatanKeluhan) : '-');
+          ?></dd>
           <dt>Status</dt><dd><?= status_tiket($komplain['status']) ?></dd>
         </dl>
       </div>
@@ -461,6 +614,11 @@ require __DIR__ . '/header.php';
         <button type="button" class="btn btn-sm btn-outline-primary" id="prAddShift">+ Tambah Detail</button>
       </div>
       <div class="card-body">
+        <?php if ($masterMesinWarning !== ''): ?>
+          <div class="alert alert-warning small py-2"><?= e($masterMesinWarning) ?></div>
+        <?php else: ?>
+          <div class="small text-muted mb-2">Ketik kode mesin untuk mencari pilihan master mesin aktif, atau isi manual bila diperlukan.</div>
+        <?php endif; ?>
         <div id="prShiftRows">
         <?php foreach ($shiftDetails as $i=>$sr): ?>
           <div class="pr-shift-row border rounded p-3 mb-3">
@@ -468,7 +626,7 @@ require __DIR__ . '/header.php';
             <div class="row g-2">
               <div class="col-12 col-sm-5 col-lg-3"><label class="form-label">Tanggal Produksi</label><input type="date" class="form-control" data-key="tgl_produksi" name="detail_produksi[<?= $i ?>][tgl_produksi]" required value="<?= e($sr['tgl_produksi'] ?? '') ?>"></div>
               <div class="col-6 col-sm-3 col-lg-2"><label class="form-label">Shift</label><select class="form-select" data-key="shift" name="detail_produksi[<?= $i ?>][shift]" required><option value="">Pilih</option><?php foreach (['1','2','3'] as $sh): ?><option value="<?= $sh ?>" <?= ((string)($sr['shift'] ?? '') === $sh) ? 'selected' : '' ?>>Shift <?= $sh ?></option><?php endforeach; ?></select></div>
-              <div class="col-6 col-sm-4 col-lg-3"><label class="form-label">No. Mesin</label><input class="form-control" data-key="no_mesin" name="detail_produksi[<?= $i ?>][no_mesin]" maxlength="50" required value="<?= e($sr['no_mesin'] ?? '') ?>"></div>
+              <div class="col-6 col-sm-4 col-lg-3"><label class="form-label">No. Mesin</label><div class="input-group pr-machine-wrap"><input class="form-control" data-key="no_mesin" autocomplete="off" placeholder="Ketik kode mesin..." name="detail_produksi[<?= $i ?>][no_mesin]" maxlength="50" required value="<?= e($sr['no_mesin'] ?? '') ?>"><button type="button" class="btn btn-outline-secondary pr-machine-toggle" aria-label="Tampilkan daftar mesin" aria-expanded="false" title="Pilih mesin">&#9662;</button></div></div>
               <?php foreach (['nama_operator'=>'OP','nama_mandor'=>'MT','nama_kabag'=>'Kabag','nama_qc'=>'QC'] as $key=>$label): ?>
                 <div class="col-6 col-lg-2"><label class="form-label"><?= e($label) ?></label><input class="form-control" data-key="<?= e($key) ?>" name="detail_produksi[<?= $i ?>][<?= e($key) ?>]" maxlength="100" required value="<?= e($sr[$key] ?? '') ?>"></div>
               <?php endforeach; ?>
@@ -594,11 +752,12 @@ require __DIR__ . '/header.php';
     <div class="card-body p-0">
       <?php if (!$komplainSajaList): ?><div class="empty-state">Belum ada komplain tanpa retur.</div>
       <?php else: ?>
-        <div class="table-responsive-mcp"><table data-scalable data-search-placeholder="Cari data..." class="table table-mcp mb-0" style="min-width:720px">
-          <thead><tr><th>No. Komplain</th><th>No. SJ</th><th>Customer</th><th>Tgl Komplain</th><th>Status</th><th>Aksi</th></tr></thead>
+        <div class="table-responsive-mcp"><table data-scalable data-search-placeholder="Cari data..." class="table table-mcp mb-0" style="min-width:850px">
+          <thead><tr><th>No. Komplain</th><th>No. SJ</th><th>Customer</th><th>Tgl Komplain</th><th>Status</th><th>Tindak Lanjut</th><th>Aksi</th></tr></thead>
           <tbody><?php foreach ($komplainSajaList as $k): ?><tr>
             <td><?= e($k['no_komplain']) ?></td><td><?= e($k['no_sj']) ?></td><td><?= e($k['customer']) ?></td>
             <td><?= e(format_tanggal($k['tgl_komplain'])) ?></td><td><?= status_tiket($k['status']) ?></td>
+            <td><?= (int)$k['tindakan_id'] > 0 ? '<span class="badge bg-info text-dark">Sudah diisi</span>' : '<span class="badge bg-warning text-dark">Belum</span>' ?></td>
             <td class="action-col">
               <a class="btn btn-sm <?= !status_is_open($k['status']) && !akses_edit_dibuka('komplain_header', (int)$k['id']) ? 'btn-outline-secondary' : 'btn-outline-primary' ?>"
                  href="<?= BASE_URL ?>produksi_retur.php?act=form_saja&id=<?= (int) $k['id'] ?>">
@@ -616,11 +775,11 @@ require __DIR__ . '/header.php';
     <div class="card-body p-0">
       <?php if (!$list): ?><div class="empty-state">Belum ada komplain retur.</div>
       <?php else: ?>
-        <div class="table-responsive-mcp"><table data-scalable data-search-placeholder="Cari data..." class="table table-mcp mb-0" style="min-width:680px">
-          <thead><tr><th>No. Komplain</th><th>No. SJ</th><th>Customer</th><th>Status</th><th>Tindak Lanjut</th><th>Aksi</th></tr></thead>
+        <div class="table-responsive-mcp"><table data-scalable data-search-placeholder="Cari data..." class="table table-mcp mb-0" style="min-width:850px">
+          <thead><tr><th>No. Komplain</th><th>No. SJ</th><th>Customer</th><th>Tgl Komplain</th><th>Status</th><th>Tindak Lanjut</th><th>Aksi</th></tr></thead>
           <tbody><?php foreach ($list as $k): ?><tr>
             <td><?= e($k['no_komplain']) ?></td><td><?= e($k['no_sj']) ?></td><td><?= e($k['customer']) ?></td>
-            <td><?= status_tiket($k['status']) ?></td>
+            <td><?= e(format_tanggal($k['tgl_komplain'] ?? null)) ?></td><td><?= status_tiket($k['status']) ?></td>
             <td><?= (int)$k['sudah'] > 0 ? '<span class="badge bg-info text-dark">Sudah diisi</span>' : '<span class="badge bg-warning text-dark">Belum</span>' ?></td>
             <td>
               <?php if (status_is_open($k['status'])): ?>
@@ -644,5 +803,84 @@ require __DIR__ . '/header.php';
     </div>
   </div>
 </section>
+<?php endif; ?>
+<?php if (($act === 'form' && $komplain) || ($act === 'form_saja' && $komplainSaja)): ?>
+<script>
+(() => {
+  const codes = Array.from(document.getElementById('prMasterMesin').options, o => o.value);
+  const panel = document.createElement('div');
+  panel.className = 'bg-white border rounded shadow p-2';
+  panel.style.cssText = 'position:fixed;z-index:1080;max-height:240px;overflow:auto;';
+  panel.hidden = true;
+  document.body.appendChild(panel);
+  let field = null, toggle = null;
+  const editable = el => el && !el.disabled && !el.readOnly && !el.closest('form[data-readonly]');
+  function close() {
+    if (toggle) toggle.setAttribute('aria-expanded','false');
+    panel.hidden = true; field = null; toggle = null;
+  }
+  function open(el, all) {
+    if (!editable(el)) return;
+    close(); field = el; toggle = el.closest('.pr-machine-wrap').querySelector('.pr-machine-toggle');
+    if (toggle) toggle.setAttribute('aria-expanded','true');
+    const q = all ? '' : el.value.trim().toLowerCase();
+    const matches = codes.filter(code => code.toLowerCase().includes(q));
+    panel.replaceChildren();
+    const hint = document.createElement('div');
+    hint.className = 'small text-muted px-2 py-1';
+    hint.textContent = matches.length ? matches.length + ' kode mesin — ketik untuk mencari' : (codes.length ? 'Kode tidak ditemukan. Input manual tetap tersedia.' : 'Master mesin kosong/tidak tersedia. Isi manual.');
+    panel.appendChild(hint);
+    matches.forEach(code => {
+      const option = document.createElement('button');
+      option.type = 'button'; option.className = 'btn btn-light text-start w-100 mb-1';
+      option.textContent = code;
+      option.addEventListener('click', ev => {
+        ev.stopPropagation();
+        if (!editable(field)) { close(); return; }
+        const target = field; target.value = code; close();
+        target.focus(); target.dispatchEvent(new Event('change',{bubbles:true}));
+      });
+      panel.appendChild(option);
+    });
+    const r = el.closest('.pr-machine-wrap').getBoundingClientRect();
+    const width = Math.min(Math.max(r.width,220),window.innerWidth-16);
+    const below = window.innerHeight-r.bottom-8, above = r.top-8;
+    panel.style.width = width+'px';
+    panel.style.left = Math.max(8,Math.min(r.left,window.innerWidth-width-8))+'px';
+    panel.style.maxHeight = Math.max(60,Math.min(240,Math.max(below,above)))+'px';
+    panel.style.top = ''; panel.style.bottom = '';
+    if (below<160 && above>below) panel.style.bottom = (window.innerHeight-r.top+4)+'px';
+    else panel.style.top = (r.bottom+4)+'px';
+    panel.hidden = false;
+  }
+  document.addEventListener('click', ev => {
+    const btn = ev.target.closest('.pr-machine-toggle');
+    if (btn) {
+      const el = btn.closest('.pr-machine-wrap').querySelector('input');
+      if (field===el && !panel.hidden) close(); else open(el,true);
+      return;
+    }
+    const el = ev.target.closest('input[data-key="no_mesin"]');
+    if (el) { open(el,true); return; }
+    if (!panel.contains(ev.target)) close();
+  });
+  document.addEventListener('input', ev => {
+    if (ev.target.matches('input[data-key="no_mesin"]')) open(ev.target,false);
+  });
+  document.addEventListener('keydown', ev => {
+    if (ev.key==='Escape' && !panel.hidden) { ev.preventDefault(); close(); return; }
+    if (ev.key==='ArrowDown' && ev.target.matches('input[data-key="no_mesin"]') && editable(ev.target)) {
+      ev.preventDefault(); if (panel.hidden || field!==ev.target) open(ev.target,true);
+      panel.querySelector('button')?.focus();
+    } else if (!panel.hidden && panel.contains(ev.target) && ['ArrowDown','ArrowUp'].includes(ev.key)) {
+      ev.preventDefault(); const buttons = Array.from(panel.querySelectorAll('button'));
+      const i = buttons.indexOf(ev.target); buttons[i+(ev.key==='ArrowDown'?1:-1)]?.focus();
+    }
+  });
+  document.addEventListener('focusin', ev => { if (!panel.hidden && !panel.contains(ev.target) && ev.target!==field && ev.target!==toggle) close(); });
+  window.addEventListener('resize',close);
+  window.addEventListener('scroll',ev=>{if(!panel.contains(ev.target))close();},true);
+})();
+</script>
 <?php endif; ?>
 <?php require __DIR__ . '/footer.php'; ?>

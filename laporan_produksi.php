@@ -11,14 +11,46 @@ if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $dari)) { $dari = date('Y-m-01'); }
 if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $sampai)) { $sampai = date('Y-m-d'); }
 if ($dari > $sampai) { [$dari, $sampai] = [$sampai, $dari]; }
 
+$produksiJenis = ($_GET['produksi_jenis'] ?? '') === 'komplain_saja' ? 'komplain_saja' : 'retur';
+$produksiSaja = $produksiJenis === 'komplain_saja';
+$produksiJudul = $produksiSaja ? 'Laporan Produksi - Komplain Tanpa Retur' : 'Laporan Produksi Retur';
+if ($produksiSaja) {
+    // JSON disimpan oleh form_saja; pilih tindakan terakhir per komplain.
+    $stmt = $pdo->query("SELECT h.*, k.customer, k.no_sj, k.kategori, k.no_mcp,
+        (SELECT d.tindakan FROM komplain_tindakan_detail d WHERE d.komplain_tindakan_header_id=h.id ORDER BY d.id DESC LIMIT 1) AS tindakan
+        FROM komplain_tindakan_header h JOIN komplain_header k ON k.id=h.komplain_id
+        WHERE k.jenis='komplain_saja' AND h.id=(SELECT MAX(h2.id) FROM komplain_tindakan_header h2 WHERE h2.komplain_id=k.id)
+        ORDER BY h.tgl_tindakan,h.id");
+    $itemsStmt = $pdo->prepare("SELECT ukuran,jumlah,satuan,keterangan AS ket_keluhan,'' AS penyebab_retur,'' AS tindakan FROM komplain_detail WHERE komplain_header_id=? ORDER BY id");
+    $rows = [];
+    foreach ($stmt->fetchAll() as $h) {
+        $decoded = json_decode((string) ($h['detail_produksi_json'] ?? ''), true);
+        $shifts = [];
+        foreach (is_array($decoded) ? $decoded : [] as $s) {
+            if (!is_array($s) || !isset($s['tgl_produksi'])) { continue; }
+            $shifts[] = $s + array_fill_keys(['shift','no_mesin','nama_operator','nama_mandor','nama_kabag','nama_qc','bruto','bobin','netto'], null);
+        }
+        $dates = $shifts ? array_column($shifts, 'tgl_produksi') : [$h['tgl_tindakan']];
+        $match = false;
+        foreach ($dates as $date) { if ($date >= $dari && $date <= $sampai) { $match = true; break; } }
+        if (!$match) { continue; }
+        $h['jenis_selesai'] = null;
+        $h['tindakan_perbaikan'] = $h['tindakan'];
+        $h['keterangan'] = null;
+        $itemsStmt->execute([(int)$h['komplain_id']]);
+        $items = $itemsStmt->fetchAll() ?: [['ukuran'=>'-', 'jumlah'=>null,'satuan'=>'-', 'penyebab_retur'=>'','tindakan'=>'']];
+        if (!$shifts) { $shifts = [array_fill_keys(['tgl_produksi','shift','no_mesin','nama_operator','nama_mandor','nama_kabag','nama_qc','bruto','bobin','netto'], null)]; }
+        $rows[] = ['header'=>$h,'items'=>$items,'shifts'=>$shifts];
+    }
+} else {
 $stmt = $pdo->prepare("SELECT p.*,
     COALESCE(k.customer, r.customer) AS customer,
     COALESCE(k.no_sj, r.no_sj) AS no_sj,
     COALESCE(k.no_komplain, r.no_retur) AS no_ref,
-    k.kategori AS kategori
+    k.kategori AS kategori, k.no_mcp AS no_mcp, COALESCE(p.komplain_id,r.komplain_id) AS sumber_komplain_id
     FROM produksi_retur_header p
-    LEFT JOIN komplain_header k ON k.id=p.komplain_id
     LEFT JOIN retur_header r ON r.id=p.retur_id
+    LEFT JOIN komplain_header k ON k.id=COALESCE(p.komplain_id,r.komplain_id)
     WHERE EXISTS (SELECT 1 FROM produksi_retur_shift s WHERE s.produksi_retur_header_id=p.id AND s.tgl_produksi BETWEEN ? AND ?)
        OR (NOT EXISTS (SELECT 1 FROM produksi_retur_shift s WHERE s.produksi_retur_header_id=p.id)
            AND COALESCE(p.tgl_produksi, p.tgl_tindakan) BETWEEN ? AND ?)
@@ -35,17 +67,36 @@ foreach ($headerRows as $h) {
     if (!$items) {
         $items = [['ukuran' => '-', 'jumlah' => 0, 'satuan' => '-', 'penyebab_retur' => '', 'tindakan' => '']];
     }
+    // Catatan Marketing per ukuran; retur mandiri memakai catatan item Satpam.
+    $keluhanStmt = !empty($h['sumber_komplain_id'])
+        ? $pdo->prepare('SELECT ukuran,keterangan FROM komplain_detail WHERE komplain_header_id=? ORDER BY id')
+        : $pdo->prepare('SELECT ukuran,keterangan FROM retur_detail WHERE retur_header_id=? ORDER BY id');
+    $keluhanStmt->execute([(int) ($h['sumber_komplain_id'] ?: ($h['retur_id'] ?? 0))]);
+    $keluhanMap = [];
+    foreach ($keluhanStmt->fetchAll() as $kd) {
+        $ket = trim((string) ($kd['keterangan'] ?? ''));
+        if ($ket !== '') { $keluhanMap[trim((string) $kd['ukuran'])][] = $ket; }
+    }
+    foreach ($items as &$it) {
+        $it['ket_keluhan'] = implode("\n", array_unique($keluhanMap[trim((string) $it['ukuran'])] ?? []));
+        $it['keluhan_satpam'] = empty($h['sumber_komplain_id']);
+    }
+    unset($it);
     $shiftStmt->execute([(int) $h['id']]);
     $shifts = $shiftStmt->fetchAll() ?: [$h];
     $rows[] = ['header' => $h, 'items' => $items, 'shifts' => $shifts];
 }
 
-$kolom = ['No','Customer','No SJ','Status','Tgl Produksi','Shift','No Mesin','Operator','Mandor','Kabag',
+}
+
+$kolom = ['No','Customer','No SJ','No. MCP','Status','Tgl Produksi','Shift','No Mesin','Operator','Mandor','Kabag',
           'QC','Bruto','Bobin','Netto','Tgl Tindakan','Jenis Penyelesaian','Tindakan Perbaikan','Keterangan','Kategori',
           'Ukuran','Jumlah','Satuan','Penyebab Retur','User Created'];
 
+if ($produksiSaja) { $kolom[17] = 'Tindakan Selanjutnya'; }
+
 function val_tgl($v): string { return $v ? date('d-M-y', strtotime((string) $v)) : '-'; }
-function val_angka($v): string { return number_format((float) $v, 2, ',', '.'); }
+function val_angka($v): string { return $v === null ? '-' : number_format((float) $v, 2, ',', '.'); }
 function val_teks($v): string { return trim((string) $v) !== '' ? (string) $v : '-'; }
 function val_jenis(array $h): string
 {
@@ -72,7 +123,7 @@ function render_produksi_rows(array $rows): void {
             $first = $i === 0;
             echo '<tr' . ($first ? ' class="retur-group-start"' : '') . '>';
             if ($first) {
-                foreach ([$index+1, $h['customer'], $h['no_sj'], strtoupper((string) $h['status'])] as $v) { $cell($v, $n, true); }
+                foreach ([$index+1, $h['customer'], $h['no_sj'], val_teks($h['no_mcp'] ?? ''), strtoupper((string) $h['status'])] as $v) { $cell($v, $n, true); }
             }
             if ($i < $ns) {
                 $s = $shifts[$i]; $span = $i === $ns-1 ? $n-$i : 1;
@@ -87,7 +138,13 @@ function render_produksi_rows(array $rows): void {
             }
             if ($i < $ni) {
                 $it = $items[$i]; $span = $i === $ni-1 ? $n-$i : 1;
-                foreach ([val_teks($it['ukuran']), val_angka($it['jumlah']), val_teks($it['satuan']), val_teks($it['penyebab_retur'] ?: $it['tindakan'])] as $v) { $cell($v, $span, $first); }
+                foreach ([val_teks($it['ukuran']), val_angka($it['jumlah']), val_teks($it['satuan'])] as $v) { $cell($v, $span, $first); }
+                $ket = trim((string) ($it['ket_keluhan'] ?? ''));
+                $cause = trim((string) (($it['penyebab_retur'] ?? '') ?: ($it['tindakan'] ?? '')));
+                $bagian = [];
+                if ($ket !== '') { $bagian[] = (!empty($it['keluhan_satpam']) ? 'Ket. Satpam: ' : 'Ket. Keluhan: ') . $ket; }
+                if ($cause !== '') { $bagian[] = 'Penyebab Produksi: ' . $cause; }
+                $cell($bagian ? implode("\n", $bagian) : '-', $span, $first, true);
             }
             if ($first) { $cell(user_nama($h['created_by']), $n, true); }
             echo '</tr>';
@@ -97,7 +154,7 @@ function render_produksi_rows(array $rows): void {
 
 if (($_GET['export'] ?? '') === 'excel') {
     header('Content-Type: application/vnd.ms-excel; charset=UTF-8');
-    header('Content-Disposition: attachment; filename="laporan_produksi_' . date('Ymd') . '.xls"');
+    header('Content-Disposition: attachment; filename="laporan_produksi_' . ($produksiSaja ? 'komplain_saja_' : '') . date('Ymd') . '.xls"');
     header('Pragma: no-cache');
     echo "\xEF\xBB\xBF";
     echo '<table border="1"><thead><tr>';
@@ -135,13 +192,19 @@ require __DIR__ . '/header.php';
 
 <section>
   <div class="page-heading no-print">
-    <div><h1>Cetak Laporan Produksi Retur</h1><div class="page-subtitle">Laporan tindak lanjut produksi &amp; BON</div></div>
+    <div><h1>Cetak <?= e($produksiJudul) ?></h1><div class="page-subtitle"><?= $produksiSaja ? 'Tindak lanjut komplain tanpa retur' : 'Laporan tindak lanjut produksi &amp; BON' ?></div></div>
   </div>
 
+  <ul class="nav nav-tabs flex-nowrap overflow-auto mb-3 no-print">
+    <?php foreach (['retur'=>'Komplain Dengan Retur','komplain_saja'=>'Komplain Tanpa Retur'] as $key=>$label): ?>
+      <li class="nav-item"><a class="nav-link <?= $produksiJenis === $key ? 'active' : '' ?>" href="?<?= e(http_build_query(['dari'=>$dari,'sampai'=>$sampai,'produksi_jenis'=>$key])) ?>"><?= e($label) ?></a></li>
+    <?php endforeach; ?>
+  </ul>
   <div class="card card-mcp no-print">
     <div class="card-header">Filter Periode</div>
     <div class="card-body">
       <form method="get" action="" class="row g-3 align-items-end">
+        <input type="hidden" name="produksi_jenis" value="<?= e($produksiJenis) ?>">
         <div class="col-12 col-md-3"><label class="form-label">Start date</label>
           <input type="date" class="form-control" name="dari" value="<?= e($dari) ?>" required></div>
         <div class="col-12 col-md-3"><label class="form-label">End date</label>
@@ -149,7 +212,7 @@ require __DIR__ . '/header.php';
         <div class="col-12 col-md-6 d-flex flex-wrap gap-2">
           <button type="submit" class="btn btn-primary">Tampilkan</button>
           <button type="button" class="btn btn-success" onclick="window.print()"><i class="bi bi-printer"></i> Cetak PDF</button>
-          <a class="btn btn-outline-primary" href="<?= BASE_URL ?>laporan_produksi.php?export=excel&dari=<?= e($dari) ?>&sampai=<?= e($sampai) ?>">
+          <a class="btn btn-outline-primary" href="<?= BASE_URL ?>laporan_produksi.php?export=excel&produksi_jenis=<?= e($produksiJenis) ?>&dari=<?= e($dari) ?>&sampai=<?= e($sampai) ?>">
             <i class="bi bi-file-earmark-excel"></i> Export Excel</a>
         </div>
       </form>
@@ -159,7 +222,7 @@ require __DIR__ . '/header.php';
   <div class="card card-mcp">
     <div class="card-body">
       <div class="laporan-kop">
-        <h1>Laporan Produksi Retur</h1>
+        <h1><?= e($produksiJudul) ?></h1>
         <div class="sub">Periode: <?= e(format_tanggal($dari)) ?> s/d <?= e(format_tanggal($sampai)) ?></div>
         <div class="sub">Dicetak oleh: <?= e($user['nama'] ?? '-') ?> &middot; <?= e(format_waktu(date('Y-m-d H:i:s'))) ?></div>
       </div>
@@ -169,7 +232,7 @@ require __DIR__ . '/header.php';
       <?php else: ?>
         <div class="mobile-scroll-hint">Geser tabel ke samping untuk melihat kolom lain &rarr;</div>
         <div class="table-responsive-mcp">
-          <table class="laporan-tabel" style="min-width:2080px">
+          <table class="laporan-tabel" style="min-width:2180px">
             <thead><tr><?php foreach ($kolom as $k): ?><th><?= e($k) ?></th><?php endforeach; ?></tr></thead>
             <tbody>
               <?php render_produksi_rows($rows); ?>
