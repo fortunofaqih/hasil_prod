@@ -3,7 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/config/functions.php';
 $user = require_login(['admin', 'manager']);
 $pdo = db();
-$rekapTabs = ['marketing'=>'Marketing','satpam'=>'Satpam','produksi'=>'Produksi','gudang'=>'Gudang'];
+$rekapTabs = ['marketing'=>'Marketing','satpam'=>'Satpam','QA'=>'QA','gudang'=>'Gudang'];
 $tab = (string) ($_GET['tab'] ?? 'marketing');
 if (!isset($rekapTabs[$tab])) { $tab = 'marketing'; }
 function rekap_date($v, string $default): string {
@@ -160,7 +160,7 @@ require __DIR__ . '/header.php';
 </section>
 <?php require __DIR__ . '/footer.php'; return; }
 
-if ($tab === 'produksi') {
+if ($tab === 'QA') {
 $produksiJenis = ($_GET['produksi_jenis'] ?? '') === 'komplain_saja' ? 'komplain_saja' : 'retur';
 $produksiSaja = $produksiJenis === 'komplain_saja';
 $produksiJudul = $produksiSaja ? 'Laporan Produksi - Komplain Tanpa Retur' : 'Laporan Produksi Retur';
@@ -358,7 +358,7 @@ require __DIR__ . '/header.php';
 
   <ul class="nav nav-tabs flex-nowrap overflow-auto mb-3 no-print">
     <?php foreach (['retur'=>'Komplain Dengan Retur','komplain_saja'=>'Komplain Tanpa Retur'] as $key=>$label): ?>
-      <li class="nav-item"><a class="nav-link <?= $produksiJenis === $key ? 'active' : '' ?>" href="?<?= e(http_build_query(['dari'=>$dari,'sampai'=>$sampai,'produksi_jenis'=>$key,'tab'=>'produksi'])) ?>"><?= e($label) ?></a></li>
+      <li class="nav-item"><a class="nav-link <?= $produksiJenis === $key ? 'active' : '' ?>" href="?<?= e(http_build_query(['dari'=>$dari,'sampai'=>$sampai,'produksi_jenis'=>$key,'tab'=>'QA'])) ?>"><?= e($label) ?></a></li>
     <?php endforeach; ?>
   </ul>
   <div class="card card-mcp no-print">
@@ -366,7 +366,7 @@ require __DIR__ . '/header.php';
     <div class="card-body">
       <form method="get" action="" class="row g-3 align-items-end">
         <input type="hidden" name="produksi_jenis" value="<?= e($produksiJenis) ?>">
-        <input type="hidden" name="tab" value="produksi">
+        <input type="hidden" name="tab" value="QA">
         <div class="col-12 col-md-3"><label class="form-label">Start date</label>
           <input type="date" class="form-control" name="dari" value="<?= e($dari) ?>" required></div>
         <div class="col-12 col-md-3"><label class="form-label">End date</label>

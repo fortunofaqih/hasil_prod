@@ -10,7 +10,7 @@ define('DB_USER', 'root');
 define('DB_PASS', '');
 define('DB_CHARSET', 'utf8mb4');
 
-define('BASE_URL', '/hasil_prod/');
+define('BASE_URL', '/mutiara/');
 define('APP_NAME', 'PT. MCP - Hasil Produksi');
 define('UPLOAD_DO_DIR', __DIR__ . '/../uploads/do/');
 define('UPLOAD_KOMPLAIN_DIR', __DIR__ . '/../uploads/komplain/');

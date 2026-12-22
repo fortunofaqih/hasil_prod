@@ -36,7 +36,7 @@ $resetTables = [
     'do_detail',
     'do_header',
  ];
-$protectedTables = ['users','menus','role_menus'];
+$protectedTables = ['users','menus','role_menus','ng_sequence','ng_laporan','ng_detail','ng_revisi','ng_riwayat','ng_bon_afal'];
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && !csrf_check()) {
     set_flash('Token keamanan tidak valid.', 'danger'); redirect('admin.php?tab=' . $tab);
 }
@@ -82,12 +82,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && csrf_check()) {
 
 
     if ($action === 'save_user') {
-        $username = strtolower(preg_replace('/[^a-zA-Z0-9_]/', '', post('username')));
+        $username = strtolower(trim(post('username')));
+        if (!preg_match('/^[a-z0-9_][a-z0-9_.@-]{0,49}$/D', $username)) { set_flash('Format username tidak valid.', 'danger'); redirect('admin.php?tab=user'); }
         $password = post('password');
         $nama = post('nama');
-        $role = post('role');
+        $role = post('role');        
         $email = post('email');
-        $rolesAllowed = ['admin', 'marketing', 'ppic', 'qc', 'gudang', 'manager', 'satpam', 'produksi'];
+        $rolesAllowed = ['admin', 'marketing', 'ppic', 'SPV', 'gudang', 'manager', 'satpam', 'QA', 'ng_produksi', 'ng_admin', 'ng_qc'];
 
         if ($username === '' || strlen($password) < 6 || $nama === '' || !in_array($role, $rolesAllowed, true)) {
             set_flash('Username, password minimal 6 karakter, nama, dan role wajib diisi.', 'danger');
@@ -159,7 +160,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && csrf_check()) {
         $menuId = (int) post('menu_id');
         $aktif = isset($_POST['is_active']) ? 1 : 0;
         $check = $pdo->prepare('SELECT route FROM menus WHERE id=?'); $check->execute([$menuId]); $route = $check->fetchColumn();
-        if (!in_array($role, ['admin','marketing','ppic','qc','gudang','manager','satpam','produksi'], true) || !$route || ($role === 'admin' && (($route === 'admin.php') !== (bool)$aktif)) || ($role !== 'admin' && $route === 'admin.php' && $aktif)) {
+        if (!in_array($role, ['admin','marketing','ppic','SPV','gudang','manager','satpam','QA','ng_produksi','ng_admin','ng_qc'], true) || !$route || ($role === 'admin' && (($route === 'admin.php') !== (bool)$aktif)) || ($role !== 'admin' && $route === 'admin.php' && $aktif)) {
             set_flash('Konfigurasi akses tidak valid. Admin hanya menggunakan Administrasi.', 'danger'); redirect('admin.php?tab=akses');
         }
         $cek = $pdo->prepare('SELECT id FROM role_menus WHERE role=? AND menu_id=?');
@@ -180,7 +181,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && csrf_check()) {
 
 $users = $pdo->query('SELECT id, username, nama, role, email, is_active, created_at FROM users ORDER BY id')->fetchAll();
 $adminMenus = $pdo->query('SELECT * FROM menus ORDER BY urut, id')->fetchAll();
-$roles = ['admin', 'marketing', 'ppic', 'qc', 'gudang', 'manager', 'satpam', 'produksi'];
+$roles = ['admin', 'marketing', 'ppic', 'SPV', 'gudang', 'manager', 'satpam', 'QA', 'ng_produksi', 'ng_admin', 'ng_qc'];
 $roleParam = $_GET['role'] ?? 'admin';
 $selectedRole = in_array($roleParam, $roles, true) ? $roleParam : 'admin';
 $stmt = $pdo->prepare('SELECT m.id, m.nama, m.route, rm.is_active FROM menus m
@@ -349,7 +350,7 @@ require __DIR__ . '/header.php';
     <div class="card card-mcp border-danger">
       <div class="card-header text-danger">Delete All Data Transaksi</div>
       <div class="card-body">
-        <div class="alert alert-danger"><strong>Penghapusan permanen.</strong> Seluruh data transaksi (DO, retur, komplain, BON, tracking, dan request edit) akan dihapus. User, menu dan hak akses tetap tersimpan. Gunakan hanya untuk membersihkan database dummy sebelum produksi.</div>
+        <div class="alert alert-danger"><strong>Penghapusan permanen.</strong> Seluruh data transaksi (DO, retur, komplain, BON, tracking, dan request edit) akan dihapus. User, menu dan hak akses tetap tersimpan. Gunakan hanya untuk membersihkan database dummy sebelum QA.</div>
         <p>Hentikan aktivitas semua user dan buat backup database sebelum reset. File upload fisik tidak dihapus. Nomor AUTO_INCREMENT tidak direset.</p>
         <details class="mb-3"><summary>Daftar <?= count($resetTables) ?> tabel yang akan dikosongkan</summary><ul><?php foreach ($resetTables as $t): ?><li><?= e($t) ?></li><?php endforeach; ?></ul></details>
         <form method="post" action="">

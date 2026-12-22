@@ -6,8 +6,8 @@ Aplikasi internal PT. Mutiaracahaya Plastindo berbasis HTML, PHP 8 dan MySQL/Mar
 
 ## Instalasi dan akses lokal
 
-- Lokasi: `C:\xampp\htdocs\hasil_prod`
-- URL: `http://localhost/hasil_prod/`
+- Lokasi: `C:\xampp\htdocs\mutiara`
+- URL: `http://localhost/mutiara/`
 - Jalankan Apache dan MySQL pada XAMPP.
 - Gunakan PHP 8, PDO MySQL, finfo, dan database `db_mcp_prod` (utf8mb4).
 - Bootstrap 5.3.3, Bootstrap Icons dan Chart.js 4.4.4 menggunakan aset lokal, bukan CDN.
@@ -171,7 +171,7 @@ Halaman `admin.php` (hanya role admin):
 ## Struktur project
 
 ```text
-hasil_prod/
+mutiara/
 ├── index.php, login.php, logout.php, ganti_password.php
 ├── dashboard.php, admin.php, header.php, footer.php
 ├── marketing.php, ppic.php, qc.php, gudang.php, manager.php
@@ -215,7 +215,7 @@ Database aktif: `db_mcp_prod` (utf8mb4). Schema dasar yang diperiksa berisi 30 t
 | `migration_akses_edit.sql`           | ENUM status request ditambah `closed`; rekonsiliasi grant lama yang tidak valid                                        |
 | `migration_ket_lainnya.sql`          | `ket_lainnya` TEXT, `ket_lainnya_by` INT UNSIGNED, `ket_lainnya_at` DATETIME pada `komplain_header` dan `retur_header` |
 
-Gunakan versi migrasi akses edit dari paket lengkap delapan portal. Migrasi yang sudah dijalankan tidak perlu diulang; beberapa ALTER TABLE tidak idempotent. Backup database dan file, hentikan transaksi saat migrasi, jalankan melalui phpMyAdmin pada database yang benar, lalu pasang kode terkait. DDL MySQL dapat melakukan implicit commit; backup tetap diperlukan. File SQL lama (`hasil_prod.sql`, `db_hasil_prod.sql`, `db_hasil_prod_lengkap.sql`, `migration_retur.sql`) merupakan artefak deployment terdahulu; jangan menganggapnya schema terbaru tanpa pemeriksaan. Kolom legacy `retur_detail.komplain_detail_id` dan `produksi_retur_header.keputusan` tidak digunakan dalam alur baru.
+Gunakan versi migrasi akses edit dari paket lengkap delapan portal. Migrasi yang sudah dijalankan tidak perlu diulang; beberapa ALTER TABLE tidak idempotent. Backup database dan file, hentikan transaksi saat migrasi, jalankan melalui phpMyAdmin pada database yang benar, lalu pasang kode terkait. DDL MySQL dapat melakukan implicit commit; backup tetap diperlukan. File SQL lama (`mutiara.sql`, `db_mutiara.sql`, `db_mutiara_lengkap.sql`, `migration_retur.sql`) merupakan artefak deployment terdahulu; jangan menganggapnya schema terbaru tanpa pemeriksaan. Kolom legacy `retur_detail.komplain_detail_id` dan `produksi_retur_header.keputusan` tidak digunakan dalam alur baru.
 
 ## Keamanan dan GitHub
 

@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/config/functions.php';
-$user = require_login(['admin', 'qc']);
+$user = require_login(['admin', 'SPV']);
 
 $pdo = db();
 $act = $_GET['act'] ?? 'list';
@@ -25,7 +25,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
     $prod = $stmt->fetch();
     tolak_jika_closed($prod['do_status'] ?? '', 'qc.php?act=form&id=' . $prodId, 'qc_header', $prodId);
     if (!$prod || $tgl === '') {
-        set_flash('Data QC tidak lengkap.', 'danger');
+        set_flash('Data SPV tidak lengkap.', 'danger');
         redirect('qc.php?act=form&id=' . $prodId);
     }
 
@@ -47,7 +47,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
             if (!$expected || $expected!==$submitted) { throw new PDOException('Detail input berubah atau tidak lengkap. Muat ulang form.'); }
             foreach ($lolos as $v) { if (!is_scalar($v) || !is_numeric($v) || !is_finite((float)$v) || (float)$v<0) { throw new PDOException('Jumlah tidak valid.'); } }
         }
-        if ($editClosed && !$qcId) { throw new PDOException('Data qc existing tidak ditemukan.'); }
+        if ($editClosed && !$qcId) {        throw new PDOException('Data SPV existing tidak ditemukan.'); }
         if ($qcId) {
             $pdo->prepare('UPDATE qc_header SET tgl_verifikasi=?, jumlah_lolos=?, status=CASE WHEN ?=1 THEN status ELSE ? END, catatan=?, modified_by=?, modified_at=? WHERE id=?')
                 ->execute([$tgl, $total, (int)$editClosed, $total > 0 ? 'gudang' : 'gagal', $catatan, user_id(), date('Y-m-d H:i:s'), $qcId]);
@@ -78,9 +78,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
             $ket = 'QC lolos ' . format_angka($total) . ' dari SPK ' . $prod['no_spk'] . ' - diteruskan ke gudang';
         } else {
             if (!$editClosed) { set_do_status((int) $prod['do_id'], 'gagal'); }
-            $ket = 'QC tidak ada yang lolos - proses dihentikan, tidak diteruskan ke gudang';
+            $ket = 'SPV tidak ada yang lolos - proses dihentikan, tidak diteruskan ke gudang';
         }
-        track((int) $prod['do_id'], 'qc', $editClosed ? 'Koreksi data QC CLOSE (akses edit).' : $ket);
+        track((int) $prod['do_id'], 'SPV', $editClosed ? 'Koreksi data SPV CLOSE (akses edit).' : $ket);
         if ($editClosed) {
             $q=$pdo->prepare('SELECT COUNT(*) FROM qc_detail WHERE qc_header_id=?'); $q->execute([$qcId]); $existingCount=(int)$q->fetchColumn();
             $q=$pdo->prepare('SELECT COUNT(*) FROM produksi_detail WHERE produksi_header_id=?'); $q->execute([$prodId]);
@@ -88,7 +88,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
         }
         akses_selesai_update($pdo, $aksesIds);
         $pdo->commit();
-        set_flash($editClosed ? 'Koreksi QC tersimpan. Akses edit ditutup.' : ($total > 0 ? 'Verifikasi QC tersimpan. Barang diteruskan ke Gudang.' : 'Tidak ada barang lolos QC. Proses dihentikan.'), $editClosed || $total > 0 ? 'success' : 'warning');
+        set_flash($editClosed ? 'Koreksi SPV tersimpan. Akses edit ditutup.' : ($total > 0 ? 'Verifikasi SPV tersimpan. Barang diteruskan ke Gudang.' : 'Tidak ada barang lolos SPV. Proses dihentikan.'), $editClosed || $total > 0 ? 'success' : 'warning');
         redirect('qc.php' . ($editClosed ? '?status=close' : ''));
     } catch (PDOException $ex) {
         if ($pdo->inTransaction()) { $pdo->rollBack(); }
@@ -245,7 +245,7 @@ require __DIR__ . '/header.php';
                   <td><?= e($row['no_spk']) ?></td>
                   <td><?= e($row['customer']) ?></td>
                   <td><?= $row['jenis_proses'] === 'potong' ? 'Roll + Potong' : 'Roll' ?></td>
-                  <td><?= status_badge($row['do_status'] ?? $row['status'] ?? 'qc') ?></td>
+                  <td><?= status_badge($row['do_status'] ?? $row['status'] ?? 'SPV') ?></td>
                   <td class="action-col">
                     <?php if (status_is_open($row['do_status'] ?? $row['status'] ?? '')): ?>
                       <a class="btn btn-sm btn-primary" href="<?= BASE_URL ?>qc.php?act=form&id=<?= (int)$row['id'] ?>">

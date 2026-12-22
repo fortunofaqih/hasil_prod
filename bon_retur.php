@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/config/functions.php';
-$user = require_login(['admin', 'produksi', 'gudang', 'manager']);
+$user = require_login(['admin', 'QA', 'gudang', 'manager']);
 
 $id = (int) ($_GET['id'] ?? 0);
 $pdo = db();
@@ -54,7 +54,7 @@ $noLaporan = preg_replace('/^(RTR|KMP)-/', 'WIP-', $noLaporan) ?: $noLaporan;
 
 $kembali = match ($user['role']) {
     'gudang' => 'gudang_retur.php',
-    'produksi' => 'produksi_retur.php',
+    'QA' => 'produksi_retur.php',
     'manager' => 'laporan_retur.php',
     default => 'dashboard.php',
 };
@@ -126,7 +126,7 @@ require __DIR__ . '/header.php';
                     <?php foreach ($items as $d): ?><?= e($d['ukuran']) ?><br><?php endforeach; ?>
                     <?php if (!$items): ?>Tidak ada item.<br><?php endif; ?>
                   <?php endif; ?>
-                  <span class="small">Tgl Produksi: <?= e($s['tgl_produksi'] ? date('d/m/Y', strtotime($s['tgl_produksi'])) : '-') ?>
+                  <span class="small">Tgl QA: <?= e($s['tgl_produksi'] ? date('d/m/Y', strtotime($s['tgl_produksi'])) : '-') ?>
                     &middot; Shift <?= e($s['shift'] ?: '-') ?> &middot; Mesin <?= e($s['no_mesin'] ?: '-') ?></span>
                 </td>
                 <td>

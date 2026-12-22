@@ -50,7 +50,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
         if ($editClosed && !$prodId) { throw new PDOException('Detail PPIC existing tidak ditemukan.'); }
         if ($prodId) {
             $pdo->prepare('UPDATE produksi_header SET jenis_proses=?, tgl_rencana_roll=?, tgl_realisasi_roll=?,
-                tgl_rencana_potong=?, tgl_realisasi_potong=?, status=CASE WHEN ?=1 THEN status ELSE \'qc\' END, catatan=?, modified_by=?, modified_at=? WHERE id=?')
+                tgl_rencana_potong=?, tgl_realisasi_potong=?, status=CASE WHEN ?=1 THEN status ELSE \'SPV\' END, catatan=?, modified_by=?, modified_at=? WHERE id=?')
                 ->execute([$jenis, $tanggal['roll_rencana'], $tanggal['roll_realisasi'], $tanggal['potong_rencana'],
                     $tanggal['potong_realisasi'], (int)$editClosed, $catatan, user_id(), date('Y-m-d H:i:s'), $prodId]);
             if (!$editClosed) { $pdo->prepare('DELETE FROM produksi_detail WHERE produksi_header_id=?')->execute([$prodId]); }
@@ -58,7 +58,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
             $pdo->prepare('INSERT INTO produksi_header
                 (do_header_id, no_spk, jenis_proses, tgl_rencana_roll, tgl_realisasi_roll, tgl_rencana_potong,
                  tgl_realisasi_potong, status, catatan, created_by, modified_by, created_at, modified_at)
-                VALUES (?,?,?,?,?,?,?,\'qc\',?,?,?,NOW(),NOW())')
+                VALUES (?,?,?,?,?,?,?,\'SPV\',?,?,?,NOW(),NOW())')
                 ->execute([$doId, $do['no_spk'], $jenis, $tanggal['roll_rencana'], $tanggal['roll_realisasi'],
                     $tanggal['potong_rencana'], $tanggal['potong_realisasi'], $catatan, user_id(), user_id()]);
             $prodId = (int) $pdo->lastInsertId();
@@ -82,7 +82,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && post('action') === 'save') {
 
         if (!$editClosed) { set_do_status($doId, 'qc'); }
         $ket = 'PPIC: ' . ($jenis === 'potong' ? 'Roll + Potong' : 'Roll saja') . ', SPK ' . $do['no_spk'];
-        track($doId, 'produksi', $ket);
+        track($doId, 'QA', $ket);
         if ($editClosed) {
             $q=$pdo->prepare('SELECT COUNT(*) FROM produksi_detail WHERE produksi_header_id=?'); $q->execute([$prodId]); $existingCount=(int)$q->fetchColumn();
             $q=$pdo->prepare('SELECT COUNT(*) FROM do_detail WHERE do_header_id=?'); $q->execute([$doId]);

@@ -28,7 +28,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array(post('action'), ['verify',
 
     try {
         $pdo->beginTransaction();
-        $exist = $pdo->prepare('SELECT id FROM manager_header WHERE do_header_id=? ORDER BY id DESC LIMIT 1');
+        // Kunci baris DO agar transaksi lain tidak bisa mengubah status DO yang sama secara bersamaan
+        $pdo->prepare('SELECT id FROM do_header WHERE id=? FOR UPDATE')->execute([$doId]);
+        $exist = $pdo->prepare('SELECT id FROM manager_header WHERE do_header_id=? ORDER BY id DESC LIMIT 1 FOR UPDATE');
         $exist->execute([$doId]);
         $mId = (int) $exist->fetchColumn();
 
@@ -48,14 +50,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array(post('action'), ['verify',
             }
             $ins = $pdo->prepare('INSERT INTO manager_detail (manager_header_id, stage, status, catatan, created_by, modified_by, created_at, modified_at)
                                   VALUES (?,?,\'verified\',?,?,?,NOW(),NOW())');
-            foreach (['marketing', 'produksi', 'qc', 'gudang'] as $stage) {
+            foreach (['marketing', 'QA', 'SPV', 'gudang'] as $stage) {
                 $ins->execute([$mId, $stage, 'Disetujui manager', user_id(), user_id()]);
             }
             set_do_status($doId, 'siap_ambil');
             $ket = 'Manager menyetujui pengambilan DO ' . $do['no_do'] . ' / SPK ' . $do['no_spk'] . '. Gudang boleh melepas barang.';
         } else {
             $target = post('returned_to');
-            if (!in_array($target, ['marketing', 'produksi', 'qc', 'gudang'], true)) {
+            if (!in_array($target, ['marketing', 'QA', 'SPV', 'gudang'], true)) {
                 set_flash('Pilih bagian yang akan dikoreksi.', 'danger');
                 redirect('manager.php?act=detail&id=' . $doId);
             }
@@ -72,7 +74,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && in_array(post('action'), ['verify',
             }
             $ins = $pdo->prepare('INSERT INTO manager_detail (manager_header_id, stage, status, catatan, created_by, modified_by, created_at, modified_at)
                                   VALUES (?,?,?,?,?,?,NOW(),NOW())');
-            foreach (['marketing', 'produksi', 'qc', 'gudang'] as $stage) {
+            foreach (['marketing', 'QA', 'SPV', 'gudang'] as $stage) {
                 $ins->execute([$mId, $stage, $stage === $target ? 'koreksi' : 'sementara', $stage === $target ? $catatan : '', user_id(), user_id()]);
             }
             set_do_status($doId, 'koreksi', $target, $catatan);
@@ -142,6 +144,24 @@ if ($act === 'detail' && $id > 0) {
 $pageTitle = 'Manager';
 require __DIR__ . '/header.php';
 ?>
+
+<?php if ($user['role'] === 'manager' && $act !== 'detail'): ?>
+<section class="mb-4">
+  <div class="card card-mcp">
+    <div class="card-header">Non Good (NG) — Laporan Manager</div>
+    <div class="card-body">
+      <p class="small text-mute mb-3">Laporan pengendalian produk tidak sesuai, terpisah dari verifikasi DO/SPK. Akses hanya baca.</p>
+      <div class="row g-2">
+        <?php foreach ([1=>'Laporan NG',2=>'Hasil Revisi Sortir',3=>'Riwayat Proses',4=>'Detail NG'] as $ngReport => $ngLabel): ?>
+          <div class="col-12 col-sm-6 col-xl-3">
+            <a class="btn btn-outline-primary w-100" href="<?= e(BASE_URL . 'ng_laporan.php?report=' . $ngReport) ?>"><i class="bi bi-bar-chart" aria-hidden="true"></i> <?= e($ngLabel) ?></a>
+          </div>
+        <?php endforeach; ?>
+      </div>
+    </div>
+  </div>
+</section>
+<?php endif; ?>
 
 <?php if ($act === 'detail' && $do): ?>
 <section>
@@ -331,8 +351,8 @@ require __DIR__ . '/header.php';
                 <label for="returned_to" class="form-label">Kembalikan ke bagian</label>
                 <select class="form-select" id="returned_to" name="returned_to">
                   <option value="marketing">Marketing</option>
-                  <option value="produksi">Produksi / PPIC</option>
-                  <option value="qc">QC</option>
+                  <option value="QA">QA / PPIC</option>
+                  <option value="SPV">SPV</option>
                   <option value="gudang">Gudang</option>
                 </select>
               </div>

@@ -12,12 +12,12 @@ function report_status_counts(): array
     $rows = db()->query('SELECT status, COUNT(*) AS total FROM do_header GROUP BY status ORDER BY total DESC')->fetchAll();
     $label = [
         'ppic'       => 'Menunggu PPIC',
-        'qc'         => 'Menunggu QC',
+        'SPV'         => 'Menunggu SPV',
         'gudang'     => 'Menunggu Gudang',
         'manager'    => 'Menunggu Manager',
         'siap_ambil' => 'Siap Diambil',
         'koreksi'    => 'Perlu Koreksi',
-        'gagal'      => 'Gagal QC',
+        'gagal'      => 'Gagal SPV',
         'selesai'    => 'Selesai',
     ];
     $out = [];

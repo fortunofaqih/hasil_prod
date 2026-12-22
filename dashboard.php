@@ -4,6 +4,9 @@ require_once __DIR__ . '/config/functions.php';
 require_once __DIR__ . '/config/report.php';
 $user = require_login();
 $role = $user['role'];
+if ($role === 'ng_admin') { redirect('ng_admin.php'); }
+if ($role === 'ng_qc') { redirect('ng_qc.php'); }
+if ($role === 'ng_produksi') { redirect('ng_produksi.php'); }
 
 $showReport = in_array($role, ['manager', 'admin'], true);
 if ($showReport) {
@@ -22,7 +25,7 @@ $pdo = db();
 $stats = [
     'total'   => $pdo->query('SELECT COUNT(*) FROM do_header')->fetchColumn(),
     'ppic'    => $pdo->query("SELECT COUNT(*) FROM do_header WHERE status='ppic'")->fetchColumn(),
-    'qc'      => $pdo->query("SELECT COUNT(*) FROM do_header WHERE status='qc'")->fetchColumn(),
+    'SPV'      => $pdo->query("SELECT COUNT(*) FROM do_header WHERE status='SPV'")->fetchColumn(),
     'gudang'  => $pdo->query("SELECT COUNT(*) FROM do_header WHERE status='gudang'")->fetchColumn(),
     'manager' => $pdo->query("SELECT COUNT(*) FROM do_header WHERE status='manager'")->fetchColumn(),
     'siap'    => $pdo->query("SELECT COUNT(*) FROM do_header WHERE status='siap_ambil'")->fetchColumn(),
@@ -32,7 +35,7 @@ $stats = [
 $recent = $pdo->query('SELECT no_do, no_spk, customer, status, created_at FROM do_header ORDER BY id DESC LIMIT 6')->fetchAll();
 
 // Dashboard khusus peran yang hanya berurusan dengan barang kembalian.
-$isReturRole = in_array($role, ['satpam', 'produksi'], true);
+$isReturRole = in_array($role, ['satpam', 'QA'], true);
 $returStat = ['total' => 0, 'open' => 0, 'closed' => 0, 'hari' => 0];
 $returRecent = [];
 $prodStat = ['open' => 0, 'closed' => 0, 'dicatat' => 0, 'menunggu' => 0];
@@ -47,7 +50,7 @@ if ($role === 'satpam') {
         'hari'   => (int) $pdo->query('SELECT COUNT(*) FROM retur_header WHERE DATE(created_at)=CURDATE()')->fetchColumn(),
     ];
     $returRecent = $pdo->query('SELECT no_retur, no_sj, nopol, customer, alasan, status FROM retur_header ORDER BY id DESC LIMIT 6')->fetchAll();
-} elseif ($role === 'produksi') {
+} elseif ($role === 'QA') {
     $prodStat = [
         'open'    => (int) $pdo->query("SELECT COUNT(*) FROM komplain_header WHERE jenis='retur' AND status='open'")->fetchColumn(),
         'closed'  => (int) $pdo->query("SELECT COUNT(*) FROM komplain_header WHERE jenis='retur' AND status='closed'")->fetchColumn(),
@@ -67,7 +70,7 @@ if ($role === 'satpam') {
     // Dashboard satpam hanya menghitung data barang kembalian, bukan DO.
     $tabsStatus = status_tabs_dari($returRecent, $statusSekarang);
     $returRecent = status_pisah($returRecent, $statusSekarang);
-} elseif ($role === 'produksi') {
+} elseif ($role === 'QA') {
     // Dashboard produksi hanya menghitung komplain retur, bukan DO.
     $tabsStatus = status_tabs_dari($prodRecent, $statusSekarang);
     $prodRecent = status_pisah($prodRecent, $statusSekarang);
@@ -94,7 +97,7 @@ require __DIR__ . '/header.php';
       <div class="card card-mcp stat-card"><div class="stat-icon">▦</div><div><div class="stat-value"><?= (int)$stats['total'] ?></div><div class="stat-label">Total DO</div></div></div>
     </div>
     <div class="col-6 col-lg-3">
-      <div class="card card-mcp stat-card"><div class="stat-icon">⚙</div><div><div class="stat-value"><?= (int)$stats['ppic'] + (int)$stats['qc'] ?></div><div class="stat-label">Dalam Produksi / QC</div></div></div>
+      <div class="card card-mcp stat-card"><div class="stat-icon">⚙</div><div><div class="stat-value"><?= (int)$stats['ppic'] + (int)$stats['SPV'] ?></div><div class="stat-label">Dalam QA / SPV</div></div></div>
     </div>
     <div class="col-6 col-lg-3">
       <div class="card card-mcp stat-card"><div class="stat-icon">★</div><div><div class="stat-value"><?= (int)$stats['manager'] ?></div><div class="stat-label">Menunggu Manager</div></div></div>
@@ -138,7 +141,7 @@ require __DIR__ . '/header.php';
 <section>
   <div class="page-heading">
     <div>
-      <h1>Dashboard <?= $role === 'satpam' ? 'Satpam' : 'Admin Produksi' ?></h1>
+      <h1>Dashboard <?= $role === 'satpam' ? 'Satpam' : 'Admin QA' ?></h1>
       <div class="page-subtitle">Halo, <?= e($user['nama']) ?> &mdash; fokus pada barang yang kembali ke pabrik</div>
     </div>
     <a class="btn btn-primary" href="<?= BASE_URL ?><?= $role === 'satpam' ? 'barang_kembalian.php?act=form' : 'produksi_retur.php' ?>">
@@ -312,4 +315,5 @@ require __DIR__ . '/header.php';
   </script>
 </section>
 <?php endif; ?>
+<?php if ($role === 'manager'): ?><section class="mt-4"><div class="card card-mcp"><div class="card-header">Pengendalian Produk Tidak Sesuai (NG)</div><div class="card-body row g-2"><?php foreach (['Laporan','Hasil Revisi Sortir','Riwayat Proses','Detail NG'] as $i=>$label): ?><div class="col-12 col-md-6"><a class="btn btn-outline-primary w-100" href="<?= BASE_URL ?>ng_laporan.php?report=<?= $i+1 ?>"><?= e($label) ?></a></div><?php endforeach; ?></div></div></section><?php endif; ?>
 <?php require __DIR__ . '/footer.php'; ?>

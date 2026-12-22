@@ -1,13 +1,13 @@
 -- ============================================================
 -- PT. MCP - Aplikasi Pemantauan Ambil Hasil Produksi
--- Database: hasil_prod
+-- Database: mutiara
 -- Setiap tabel memiliki kolom audit:
 --   created_by, modified_by, created_at, modified_at
 -- ============================================================
 
-CREATE DATABASE IF NOT EXISTS `hasil_prod`
+CREATE DATABASE IF NOT EXISTS `mutiara`
   CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-USE `hasil_prod`;
+USE `mutiara`;
 
 SET FOREIGN_KEY_CHECKS = 0;
 
@@ -37,7 +37,7 @@ CREATE TABLE users (
   username      VARCHAR(50) NOT NULL UNIQUE,
   password      VARCHAR(255) NOT NULL,
   nama          VARCHAR(100) NOT NULL,
-  role          ENUM('admin','marketing','ppic','qc','gudang','manager') NOT NULL,
+  role          ENUM('admin','marketing','ppic','SPV','gudang','manager','satpam','QA') NOT NULL,
   email         VARCHAR(100) NULL,
   is_active     TINYINT(1) NOT NULL DEFAULT 1,
   created_by    INT UNSIGNED NULL,
@@ -280,15 +280,15 @@ INSERT INTO users (id, username, password, nama, role, email, is_active, created
  (1, 'admin',     '$2y$10$FGebVC9NN9/PVxlpKxhWF.ievJ16Ko4IDKi8fXMxyExyruQMxFqQW', 'Administrator',        'admin',     'admin@mcp.co.id',     1, NOW()),
  (2, 'marketing', '$2y$10$YOwYlgTRv4rt2tteLszZSeFClR.pRNZJ6IjjkTW24s.JY/dJcApk.', 'User A - Marketing',   'marketing', 'marketing@mcp.co.id', 1, NOW()),
  (3, 'ppic',      '$2y$10$dd0vFzG4HMTIcit3uB4vfu2TNuGKxFmxiTMZXbgeoTm1VS/AibPbm', 'Staff PPIC',           'ppic',      'ppic@mcp.co.id',      1, NOW()),
- (4, 'qc',        '$2y$10$kfFebFk27RHF03CmqnLiwOFZ4tnxiJmFlBkXPI/2pU.hPIdMmYd8a', 'Staff QC',             'qc',        'qc@mcp.co.id',        1, NOW()),
+ (4, 'SPV',        '$2y$10$kfFebFk27RHF03CmqnLiwOFZ4tnxiJmFlBkXPI/2pU.hPIdMmYd8a', 'Staff SPV',             'SPV',        'spv@mcp.co.id',        1, NOW()),
  (5, 'gudang',    '$2y$10$tdpY9IdZWD.nYLloVYrwa.iX/DfUF.9EbJyEl7ipnEwkGICVgFN22', 'Admin Gudang',         'gudang',    'gudang@mcp.co.id',    1, NOW()),
  (6, 'manager',   '$2y$10$IV./OKbOplIN5KPPwxm/VebwJCIkr2e59GCyJOGUMIHSjoOWF8YmS', 'Manager',              'manager',   'manager@mcp.co.id',   1, NOW());
 
 INSERT INTO menus (id, menu_key, nama, route, icon, urut, is_active, created_at) VALUES
  (1, 'dashboard', 'Dashboard',   'dashboard.php', 'bi-house-door', 1, 1, NOW()),
  (2, 'marketing', 'Input DO',    'marketing.php', 'bi-file-earmark-plus', 2, 1, NOW()),
- (3, 'ppic',      'Produksi',    'ppic.php',      'bi-gear', 3, 1, NOW()),
- (4, 'qc',        'Quality Control', 'qc.php',    'bi-check-circle', 4, 1, NOW()),
+ (3, 'ppic',      'QA',    'ppic.php',      'bi-gear', 3, 1, NOW()),
+ (4, 'SPV',        'SPV', 'qc.php',    'bi-check-circle', 4, 1, NOW()),
  (5, 'gudang',    'Gudang',      'gudang.php',    'bi-box-seam', 5, 1, NOW()),
  (6, 'manager',   'Manager',     'manager.php',   'bi-clipboard-check', 6, 1, NOW()),
  (7, 'admin',     'Administrasi','admin.php',     'bi-shield-lock', 7, 1, NOW());

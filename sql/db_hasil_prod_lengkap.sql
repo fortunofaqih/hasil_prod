@@ -1,15 +1,15 @@
 -- ============================================================
 -- PT. MCP - Sistem Pemantauan Ambil Hasil Produksi
--- FILE DEPLOYMENT : db_hasil_prod.sql
+-- FILE DEPLOYMENT : db_mutiara.sql
 --
--- Database       : db_hasil_prod
+-- Database       : db_mutiara
 -- Berisi         : struktur 15 tabel + 6 user default + 7 menu + hak akses
 -- TIDAK berisi   : data DO/SPK demo (semua tabel transaksi kosong)
 --
 -- Cara import di server:
---   mysql -u root -p < db_hasil_prod.sql
+--   mysql -u root -p < db_mutiara.sql
 --   lalu ubah DB_HOST / DB_USER / DB_PASS / DB_NAME di config/koneksi.php
---   DB_NAME = 'db_hasil_prod'
+--   DB_NAME = 'db_mutiara'
 --
 -- AKUN DEFAULT (hash password sudah tersimpan di tabel users):
 --   admin     / admin123      -> Administrator
@@ -24,14 +24,14 @@
 
 -- ============================================================
 -- PT. MCP - Aplikasi Pemantauan Ambil Hasil Produksi
--- Database: db_hasil_prod
+-- Database: db_mutiara
 -- Setiap tabel memiliki kolom audit:
 --   created_by, modified_by, created_at, modified_at
 -- ============================================================
 
-CREATE DATABASE IF NOT EXISTS `db_hasil_prod`
+CREATE DATABASE IF NOT EXISTS `db_mutiara`
   CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-USE `db_hasil_prod`;
+USE `db_mutiara`;
 
 SET FOREIGN_KEY_CHECKS = 0;
 
@@ -61,7 +61,7 @@ CREATE TABLE users (
   username      VARCHAR(50) NOT NULL UNIQUE,
   password      VARCHAR(255) NOT NULL,
   nama          VARCHAR(100) NOT NULL,
-  role          ENUM('admin','marketing','ppic','qc','gudang','manager') NOT NULL,
+  role          ENUM('admin','marketing','ppic','SPV','gudang','manager','satpam','QA') NOT NULL,
   email         VARCHAR(100) NULL,
   is_active     TINYINT(1) NOT NULL DEFAULT 1,
   created_by    INT UNSIGNED NULL,
@@ -304,15 +304,15 @@ INSERT INTO users (id, username, password, nama, role, email, is_active, created
  (1, 'admin',     '$2y$10$FGebVC9NN9/PVxlpKxhWF.ievJ16Ko4IDKi8fXMxyExyruQMxFqQW', 'Administrator',        'admin',     'admin@mcp.co.id',     1, NOW()),
  (2, 'marketing', '$2y$10$YOwYlgTRv4rt2tteLszZSeFClR.pRNZJ6IjjkTW24s.JY/dJcApk.', 'User A - Marketing',   'marketing', 'marketing@mcp.co.id', 1, NOW()),
  (3, 'ppic',      '$2y$10$dd0vFzG4HMTIcit3uB4vfu2TNuGKxFmxiTMZXbgeoTm1VS/AibPbm', 'Staff PPIC',           'ppic',      'ppic@mcp.co.id',      1, NOW()),
- (4, 'qc',        '$2y$10$kfFebFk27RHF03CmqnLiwOFZ4tnxiJmFlBkXPI/2pU.hPIdMmYd8a', 'Staff QC',             'qc',        'qc@mcp.co.id',        1, NOW()),
+ (4, 'SPV',        '$2y$10$kfFebFk27RHF03CmqnLiwOFZ4tnxiJmFlBkXPI/2pU.hPIdMmYd8a', 'Staff SPV',             'SPV',        'spv@mcp.co.id',        1, NOW()),
  (5, 'gudang',    '$2y$10$tdpY9IdZWD.nYLloVYrwa.iX/DfUF.9EbJyEl7ipnEwkGICVgFN22', 'Admin Gudang',         'gudang',    'gudang@mcp.co.id',    1, NOW()),
  (6, 'manager',   '$2y$10$IV./OKbOplIN5KPPwxm/VebwJCIkr2e59GCyJOGUMIHSjoOWF8YmS', 'Manager',              'manager',   'manager@mcp.co.id',   1, NOW());
 
 INSERT INTO menus (id, menu_key, nama, route, icon, urut, is_active, created_at) VALUES
  (1, 'dashboard', 'Dashboard',   'dashboard.php', 'bi-house-door', 1, 1, NOW()),
  (2, 'marketing', 'Input DO',    'marketing.php', 'bi-file-earmark-plus', 2, 1, NOW()),
- (3, 'ppic',      'Produksi',    'ppic.php',      'bi-gear', 3, 1, NOW()),
- (4, 'qc',        'Quality Control', 'qc.php',    'bi-check-circle', 4, 1, NOW()),
+ (3, 'ppic',      'QA',    'ppic.php',      'bi-gear', 3, 1, NOW()),
+ (4, 'SPV',        'SPV', 'qc.php',    'bi-check-circle', 4, 1, NOW()),
  (5, 'gudang',    'Ambil Gudang', 'gudang.php',    'bi-box-seam', 5, 1, NOW()),
  (6, 'manager',   'Verifikasi Ambil Barang', 'manager.php',   'bi-clipboard-check', 6, 1, NOW()),
  (7, 'admin',     'Administrasi','admin.php',     'bi-shield-lock', 7, 1, NOW());
@@ -344,13 +344,13 @@ SELECT 'manager', id, 1, NOW() FROM menus WHERE id IN (1,6);
 -- PT. MCP - Hasil Produksi
 --
 -- Jalankan pada database yang sudah ada.
--- Baris USE di bawah bisa diganti ke db_hasil_prod untuk server.
+-- Baris USE di bawah bisa diganti ke db_mutiara untuk server.
 -- ============================================================
 
-USE `db_hasil_prod`;
+USE `db_mutiara`;
 
 -- Role baru: satpam dan produksi (admin produksi)
-ALTER TABLE users MODIFY role ENUM('admin','marketing','ppic','qc','gudang','manager','satpam','produksi') NOT NULL;
+ALTER TABLE users MODIFY role ENUM('admin','marketing','ppic','SPV','gudang','manager','satpam','QA') NOT NULL;
 
 -- ------------------------------------------------------------
 -- 1. KOMPLAIN MARKETING - HEADER & DETAIL
@@ -521,18 +521,18 @@ CREATE TABLE IF NOT EXISTS produksi_retur_detail (
 -- ------------------------------------------------------------
 INSERT IGNORE INTO users (id, username, password, nama, role, email, is_active, created_at) VALUES
  (7, 'satpam',    '$2y$10$k9clfD.4V42OFyEqW16wT.k7Ra2nFDBYhG0X3xgdFxCnfU/kFfNUa', 'Satpam PT. MCP', 'satpam', 'satpam@mcp.co.id', 1, NOW()),
- (8, 'produksi',  '$2y$10$TDEUPZs.Voeq11Jh.DoxFe31zQ.aLFQOH4TeUrVJw20lk8.4abp.i', 'Admin Produksi', 'produksi', 'produksi@mcp.co.id', 1, NOW());
+ (8, 'QA',  '$2y$10$TDEUPZs.Voeq11Jh.DoxFe31zQ.aLFQOH4TeUrVJw20lk8.4abp.i', 'Admin QA', 'QA', 'qa@mcp.co.id', 1, NOW());
 
 INSERT IGNORE INTO menus (id, menu_key, nama, route, icon, urut, is_active, created_at) VALUES
  (8, 'barang_kembalian', 'Barang Kembalian', 'barang_kembalian.php', 'bi-truck', 8, 1, NOW()),
  (9, 'komplain', 'Komplain Mutu', 'komplain.php', 'bi-exclamation-diamond', 9, 1, NOW()),
- (10, 'produksi_retur', 'Retur Produksi', 'produksi_retur.php', 'bi-tools', 10, 1, NOW()),
+ (10, 'produksi_retur', 'Retur QA', 'produksi_retur.php', 'bi-tools', 10, 1, NOW()),
  (11, 'gudang_retur', 'Retur Gudang', 'gudang_retur.php', 'bi-box-seam', 11, 1, NOW()),
  (12, 'laporan_retur', 'Laporan Retur', 'laporan_retur.php', 'bi-bar-chart', 12, 1, NOW()),
  (13, 'laporan_satpam', 'Laporan Satpam', 'laporan_satpam.php', 'bi-printer', 13, 1, NOW()),
  (14, 'laporan_marketing', 'Cetak Laporan', 'laporan_marketing.php', 'bi-printer', 14, 1, NOW()),
  (15, 'laporan_gudang', 'Cetak Lap. Retur', 'laporan_gudang.php', 'bi-printer', 15, 1, NOW()),
- (16, 'laporan_produksi', 'Cetak Lap. Produksi', 'laporan_produksi.php', 'bi-printer', 17, 1, NOW()),
+ (16, 'laporan_produksi', 'Cetak Lap. QA', 'laporan_produksi.php', 'bi-printer', 17, 1, NOW()),
  (17, 'akses', 'Akses', 'akses.php', 'bi-unlock-keyhole', 13, 1, NOW());
 
 INSERT IGNORE INTO role_menus (role, menu_id, is_active, created_at)
@@ -543,8 +543,8 @@ INSERT IGNORE INTO role_menus (role, menu_id, is_active, created_at) VALUES
  ('satpam', 13, 1, NOW()),
  ('marketing', 9, 1, NOW()),
  ('marketing', 14, 1, NOW()),
- ('produksi', 1, 1, NOW()),
- ('produksi', 10, 1, NOW()),
+ ('QA', 1, 1, NOW()),
+ ('QA', 10, 1, NOW()),
  ('produksi', 16, 1, NOW()),
  ('gudang', 11, 1, NOW()),
  ('gudang', 15, 1, NOW()),

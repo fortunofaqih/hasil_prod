@@ -86,13 +86,13 @@ function status_badge(string $status): string
 {
     $map = [
         'ppic'        => ['Menunggu PPIC', 'bg-warning text-dark'],
-        'qc'          => ['Menunggu QC', 'bg-info text-dark'],
+        'SPV'          => ['Menunggu SPV', 'bg-info text-dark'],
         'gudang'      => ['Menunggu Gudang', 'bg-primary'],
         'manager'     => ['Menunggu Manager', 'bg-secondary'],
         'siap_ambil'  => ['Siap Diambil', 'bg-success'],
         'selesai'     => ['Selesai - Barang Diambil', 'bg-success'],
         'koreksi'     => ['Perlu Koreksi', 'bg-danger'],
-        'gagal'       => ['Gagal QC - Dihentikan', 'bg-dark'],
+        'gagal'       => ['Gagal SPV - Dihentikan', 'bg-dark'],
     ];
     [$label, $class] = $map[$status] ?? [$status, 'bg-light text-dark'];
     return '<span class="badge ' . $class . '">' . e($label) . '</span>';
@@ -125,6 +125,24 @@ function format_tanggal(?string $date): string
 function format_angka($value): string
 {
     return number_format((float) $value, 0, ',', '.');
+}
+
+/** Format angka desimal tanpa rounding: 4180.90 -> "4180,90", 4180.9 -> "4180,9". */
+function format_desimal($value): string
+{
+    if ($value === '' || $value === null) { return '-'; }
+    return str_replace('.', ',', (string) $value);
+}
+
+/** Parse input desimal berformat Indonesia (koma sebagai pemisah desimal) ke float untuk DB.
+ *  "4180,9" -> 4180.9,  "1.234,56" -> 1234.56. */
+function parse_desimal($value): float
+{
+    if ($value === '' || $value === null) { return 0.0; }
+    $str = trim((string) $value);
+    $str = str_replace('.', '', $str);      // hapus pemisah ribuan (titik)
+    $str = str_replace(',', '.', $str);     // komma jadi titik desimal
+    return (float) $str;
 }
 
 function upload_do(array $file): ?string
@@ -198,11 +216,11 @@ function akses_target_map(): array
     return [
         'marketing.php' => ['marketing', ['do_header']],
         'ppic.php' => ['ppic', ['produksi_header']],
-        'qc.php' => ['qc', ['qc_header']],
+        'qc.php' => ['SPV', ['qc_header']],
         'gudang.php' => ['gudang', ['gudang_header']],
         'komplain.php' => ['marketing', ['komplain_header']],
         'barang_kembalian.php' => ['satpam', ['retur_header']],
-        'produksi_retur.php' => ['produksi', ['komplain_header', 'retur_header']],
+        'produksi_retur.php' => ['QA', ['komplain_header', 'retur_header']],
         'gudang_retur.php' => ['gudang', ['retur_header']],
     ];
 }
@@ -412,7 +430,7 @@ function upload_komplain(array $file): ?string
 
 function nomor_otomatis(string $prefix, string $tabel, string $kolom): string
 {
-    $last = db()->query("SELECT MAX(id) FROM $tabel")->fetchColumn();
+    $last = db()->query("SELECT MAX(id) FROM $tabel FOR UPDATE")->fetchColumn();
     return $prefix . '-' . date('ymd') . '-' . str_pad((string) ((int) $last + 1), 4, '0', STR_PAD_LEFT);
 }
 

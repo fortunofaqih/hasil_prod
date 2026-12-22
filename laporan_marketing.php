@@ -47,6 +47,14 @@ $rowsMandiri = $stmtMandiri->fetchAll();
 foreach ($rowsMandiri as &$r) { $r['id'] = (int) $r['laporan_id']; }
 unset($r);
 
+// Order Ulang: data dari tabel order_ulang dengan filter tanggal_order
+$stmtOrderUlang = $pdo->prepare("SELECT o.*, u.nama AS input_by FROM order_ulang o
+    LEFT JOIN users u ON u.id=o.user_created
+    WHERE o.tanggal_order BETWEEN ? AND ?
+    ORDER BY o.tanggal_order ASC, o.id ASC");
+$stmtOrderUlang->execute([$dari, $sampai]);
+$rowsOrderUlang = $stmtOrderUlang->fetchAll();
+
 $items = [];
 foreach (array_merge($rowsRetur, $rowsSaja) as $r) {
     $d = $pdo->prepare('SELECT ukuran, jumlah, jumlah_kg, satuan, keterangan FROM komplain_detail WHERE komplain_header_id=? ORDER BY id');
@@ -97,8 +105,9 @@ $tabsLaporan = [
     ['id' => 'tabRetur', 'label' => 'Komplain Dengan Retur', 'rows' => $rowsRetur, 'produksi' => true],
     ['id' => 'tabSaja', 'label' => 'Komplain Saja', 'rows' => $rowsSaja, 'produksi' => false],
     ['id' => 'tabMandiri', 'label' => 'Retur Mandiri Satpam', 'rows' => $rowsMandiri, 'produksi' => true],
+    ['id' => 'tabOrderUlang', 'label' => 'Order Ulang', 'rows' => $rowsOrderUlang, 'produksi' => false],
 ];
-$tabAktif = in_array($_GET['tab'] ?? '', ['tabRetur','tabSaja','tabMandiri'], true) ? $_GET['tab'] : 'tabRetur';
+$tabAktif = in_array($_GET['tab'] ?? '', ['tabRetur','tabSaja','tabMandiri','tabOrderUlang'], true) ? $_GET['tab'] : 'tabRetur';
 
 // Satu renderer untuk website, cetak dan Excel agar kolom selalu sinkron.
 function render_marketing_table(array $tab, array $items, array $penyebab): void {
@@ -162,16 +171,66 @@ function render_marketing_table(array $tab, array $items, array $penyebab): void
 <?php
 }
 
+// Renderer khusus tabel Order Ulang
+function render_order_ulang_table(array $tab): void {
+?>
+                <table class="laporan-tabel">
+                  <thead>
+                    <tr>
+                      <th style="width:4%">No</th>
+                      <th style="width:10%">Tgl Order</th>
+                      <th style="width:12%">Customer</th>
+                      <th style="width:12%">Item / Ukuran</th>
+                      <th style="width:10%">Alasan</th>
+                      <th style="width:10%">No. MCP/SO</th>
+                      <th style="width:10%">No. SPK/SOP</th>
+                      <th style="width:8%">Roll (KG)</th>
+                      <th style="width:8%">Potong (KG)</th>
+                      <th style="width:8%">Afalan (KG)</th>
+                      <th style="width:8%">Afalan Bahan (KG)</th>
+                      <th style="width:8%">Selisih (KG)</th>
+                      <th style="width:10%">Remarks</th>
+                      <th style="width:8%">User</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <?php $no = 1; foreach ($tab['rows'] as $r): ?>
+                      <tr>
+                        <td><?= $no++ ?></td>
+                        <td class="tgl-cell"><?= e(date('d-M-y', strtotime((string) $r['tanggal_order']))) ?></td>
+                        <td><?= e($r['customer']) ?></td>
+                        <td><?= e($r['item_ukuran']) ?></td>
+                        <td><?= e($r['alasan']) ?></td>
+                        <td><?= e($r['no_mcp_so']) ?></td>
+                        <td><?= e($r['no_spk_sop']) ?></td>
+                        <td><?= e(format_desimal($r['hasil_roll'])) ?></td>
+                        <td><?= e(format_desimal($r['hasil_potong'])) ?></td>
+                        <td><?= e(format_desimal($r['afalan'])) ?></td>
+                        <td><?= e(format_desimal($r['afalan_bahan'])) ?></td>
+                        <td><?= e(format_desimal($r['selisih'])) ?></td>
+                        <td><?= e($r['remarks'] ?? '-') ?></td>
+                        <td><?= e(user_nama($r['user_created'] ?? null)) ?></td>
+                      </tr>
+                    <?php endforeach; ?>
+                  </tbody>
+                </table>
+<?php
+}
+
 if (($_GET['export'] ?? '') === 'excel') {
     $tab = $tabsLaporan[array_search($tabAktif, array_column($tabsLaporan, 'id'), true)];
-    $suffix = match ($tabAktif) { 'tabSaja' => 'komplain_saja', 'tabMandiri' => 'retur_mandiri', default => 'retur' };
+    $suffix = match ($tabAktif) { 'tabSaja' => 'komplain_saja', 'tabMandiri' => 'retur_mandiri', 'tabOrderUlang' => 'order_ulang', default => 'retur' };
     header('Content-Type: application/vnd.ms-excel; charset=UTF-8');
     header('Content-Disposition: attachment; filename="laporan_marketing_' . $suffix . '_' . $dari . '_' . $sampai . '.xls"');
     header('Pragma: no-cache');
     echo "\xEF\xBB\xBF";
     echo '<html><head><meta charset="UTF-8"><style>table{border-collapse:collapse}th,td{border:1px solid #333;vertical-align:top;white-space:normal}th{background:#e9ecef}td{mso-number-format:"\\@"}.produksi-text{white-space:normal;overflow-wrap:anywhere}</style></head><body>';
     echo '<h3>' . e($tab['label']) . '</h3><p>Periode: ' . e($dari) . ' s/d ' . e($sampai) . '</p>';
-    render_marketing_table($tab, $items, $penyebab);
+    if ($tabAktif === 'tabOrderUlang') {
+        render_order_ulang_table($tab);
+    } else {
+        render_marketing_table($tab, $items, $penyebab);
+    }
     echo '</body></html>';
     exit;
 }
@@ -281,7 +340,11 @@ require __DIR__ . '/header.php';
             <?php else: ?>
               <div class="mobile-scroll-hint">Geser tabel ke samping untuk melihat kolom lain &rarr;</div>
                 <div class="table-responsive-mcp">
+                <?php if ($tab['id'] === 'tabOrderUlang'): ?>
+                <?php render_order_ulang_table($tab); ?>
+                <?php else: ?>
                 <?php render_marketing_table($tab, $items, $penyebab); ?>
+                <?php endif; ?>
               </div>
               <div class="laporan-ringkas">
                 <strong><?= $tab['id'] === 'tabMandiri' ? 'Total retur:' : 'Total komplain:' ?></strong> <?= count($tab['rows']) ?> &nbsp;|&nbsp; <strong>Total item:</strong> <?= $totalItemTab ?>
@@ -296,7 +359,7 @@ require __DIR__ . '/header.php';
 <script>
 (() => {
   const field = document.getElementById('marketingTabAktif');
-  document.querySelectorAll('[data-bs-target="#tabRetur"], [data-bs-target="#tabSaja"], [data-bs-target="#tabMandiri"]').forEach(btn => {
+  document.querySelectorAll('[data-bs-target="#tabRetur"], [data-bs-target="#tabSaja"], [data-bs-target="#tabMandiri"], [data-bs-target="#tabOrderUlang"]').forEach(btn => {
     btn.addEventListener('shown.bs.tab', () => { field.value = btn.dataset.bsTarget.slice(1); });
   });
 })();

@@ -1,9 +1,9 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/config/functions.php';
-$user=require_login(['marketing','ppic','qc','gudang','satpam','produksi']);
+$user=require_login(['marketing','ppic','SPV','gudang','satpam','QA']);
 $pdo=db();
-$portalList=['marketing.php'=>'Input DO','ppic.php'=>'Rencana Produksi','qc.php'=>'Quality Control','gudang.php'=>'Ambil Gudang','barang_kembalian.php'=>'Barang Kembalian','komplain.php'=>'Komplain Mutu','produksi_retur.php'=>'Retur Produksi','gudang_retur.php'=>'Retur Gudang'];
+$portalList=['marketing.php'=>'Input DO','ppic.php'=>'Rencana QA','qc.php'=>'SPV','gudang.php'=>'Ambil Gudang','barang_kembalian.php'=>'Barang Kembalian','komplain.php'=>'Komplain Mutu','produksi_retur.php'=>'Retur QA','gudang_retur.php'=>'Retur Gudang'];
 $portal=(string)($_GET['portal']??''); $targetTable=(string)($_GET['table']??''); $targetId=(int)($_GET['id']??0);
 if (!akses_target_valid($portal,$targetTable,$user['role']) || $targetId<=0) { set_flash('Target tidak valid atau portal belum mendukung akses sekali update.','warning'); redirect('dashboard.php'); }
 // Back URL hanya menuju portal dan target yang telah diverifikasi.

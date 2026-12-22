@@ -64,12 +64,7 @@ require __DIR__ . '/header.php';
       <button type="submit" class="btn btn-primary w-100">Masuk</button>
     </form>
 
-    <div class="mt-4 pt-3 border-top small text-mute">
-      <strong>Akun demo:</strong><br>
-      admin / admin123 &middot; marketing / marketing123<br>
-      ppic / ppic123 &middot; qc / qc123<br>
-      gudang / gudang123 &middot; manager / manager123
-    </div>
+
   </div>
 </section>
 <?php require __DIR__ . '/footer.php'; ?>

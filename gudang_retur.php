@@ -499,7 +499,7 @@ require __DIR__ . '/header.php';
       <?php if (!$list): ?><div class="empty-state">Belum ada barang kembalian.</div>
       <?php else: ?>
         <div class="table-responsive-mcp table-scroll-box"><table class="table table-mcp mb-0" id="tabelRetur" style="min-width:1480px">
-          <thead><tr><th>No. Retur</th><th>No. SJ</th><th>No. Komplain</th><th>Customer</th><th>Dicatat Marketing</th><th>Dicatat Satpam</th><th>Alasan Satpam</th><th>Hasil Cek Gudang</th><th>Keterangan Penyelesaian (Produksi)</th><th>Item</th><th>Status</th><th>Aksi</th></tr></thead>
+          <thead><tr><th>No. Retur</th><th>No. SJ</th><th>No. Komplain</th><th>Customer</th><th>Dicatat Marketing</th><th>Dicatat Satpam</th><th>Alasan Satpam</th><th>Hasil Cek Gudang</th><th>Keterangan Penyelesaian (QA)</th><th>Item</th><th>Status</th><th>Aksi</th></tr></thead>
           <tbody>
             <?php $i = 0; foreach ($list as $r): ?>
               <tr class="<?= $i >= 8 ? 'baris-extra d-none' : '' ?>">
@@ -527,7 +527,7 @@ require __DIR__ . '/header.php';
               <?php if (!status_is_open($r['status'])): ?>
                 <a class="btn btn-sm <?= akses_edit_dibuka('retur_header', (int) $r['id']) ? 'btn-outline-primary' : 'btn-outline-secondary' ?>" href="<?= BASE_URL ?>gudang_retur.php?act=form&id=<?= (int)$r['id'] ?>"><?= akses_edit_dibuka('retur_header', (int) $r['id']) ? 'Edit' : 'Lihat' ?></a>
               <?php elseif (!empty($r['diteruskan_produksi_at'])): ?>
-                <span class="badge bg-warning text-dark">Menunggu produksi</span>
+                <span class="badge bg-warning text-dark">Menunggu QA</span>
               <?php else: ?>
                 <a class="btn btn-sm btn-outline-primary" href="<?= BASE_URL ?>gudang_retur.php?act=form&id=<?= (int)$r['id'] ?>">Proses</a>
               <?php endif; ?>

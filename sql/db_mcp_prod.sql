@@ -1,7 +1,7 @@
 -- PT. MCP - Ambil Hasil Produksi, Retur dan Komplain Mutu
 -- Instalasi baru saja: 30 tabel, 8 akun, 17 menu.
 -- Tidak menggunakan DROP TABLE. Jangan jalankan pada database berisi data.
--- Akun lokal: admin, marketing, ppic, qc, gudang, manager, satpam, produksi.
+-- Akun lokal: admin, marketing, ppic, SPV, gudang, manager, satpam, QA.
 -- Password awal: username + 123. Ganti sebelum production.
 CREATE DATABASE IF NOT EXISTS `db_mcp_prod`
   CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -12,7 +12,7 @@ CREATE TABLE users (
   username      VARCHAR(50) NOT NULL UNIQUE,
   password      VARCHAR(255) NOT NULL,
   nama          VARCHAR(100) NOT NULL,
-  role          ENUM('admin','marketing','ppic','qc','gudang','manager','satpam','produksi') NOT NULL,
+  role          ENUM('admin','marketing','ppic','SPV','gudang','manager','satpam','QA') NOT NULL,
   email         VARCHAR(100) NULL,
   is_active     TINYINT(1) NOT NULL DEFAULT 1,
   created_by    INT UNSIGNED NULL,
@@ -520,29 +520,29 @@ INSERT INTO users (id, username, password, nama, role, email, is_active, created
  (1, 'admin',     '$2y$10$FGebVC9NN9/PVxlpKxhWF.ievJ16Ko4IDKi8fXMxyExyruQMxFqQW', 'Administrator',        'admin',     'admin@mcp.co.id',     1, NOW()),
  (2, 'marketing', '$2y$10$YOwYlgTRv4rt2tteLszZSeFClR.pRNZJ6IjjkTW24s.JY/dJcApk.', 'User A - Marketing',   'marketing', 'marketing@mcp.co.id', 1, NOW()),
  (3, 'ppic',      '$2y$10$dd0vFzG4HMTIcit3uB4vfu2TNuGKxFmxiTMZXbgeoTm1VS/AibPbm', 'Staff PPIC',           'ppic',      'ppic@mcp.co.id',      1, NOW()),
- (4, 'qc',        '$2y$10$kfFebFk27RHF03CmqnLiwOFZ4tnxiJmFlBkXPI/2pU.hPIdMmYd8a', 'Staff QC',             'qc',        'qc@mcp.co.id',        1, NOW()),
+ (4, 'SPV',        '$2y$10$kfFebFk27RHF03CmqnLiwOFZ4tnxiJmFlBkXPI/2pU.hPIdMmYd8a', 'Staff SPV',             'SPV',        'spv@mcp.co.id',        1, NOW()),
  (5, 'gudang',    '$2y$10$tdpY9IdZWD.nYLloVYrwa.iX/DfUF.9EbJyEl7ipnEwkGICVgFN22', 'Admin Gudang',         'gudang',    'gudang@mcp.co.id',    1, NOW()),
  (6, 'manager',   '$2y$10$IV./OKbOplIN5KPPwxm/VebwJCIkr2e59GCyJOGUMIHSjoOWF8YmS', 'Manager',              'manager',   'manager@mcp.co.id',   1, NOW()),
  (7, 'satpam',    '$2y$10$k9clfD.4V42OFyEqW16wT.k7Ra2nFDBYhG0X3xgdFxCnfU/kFfNUa', 'Satpam PT. MCP', 'satpam', 'satpam@mcp.co.id', 1, NOW()),
- (8, 'produksi',  '$2y$10$TDEUPZs.Voeq11Jh.DoxFe31zQ.aLFQOH4TeUrVJw20lk8.4abp.i', 'Admin Produksi', 'produksi', 'produksi@mcp.co.id', 1, NOW());
+ (8, 'QA',  '$2y$10$TDEUPZs.Voeq11Jh.DoxFe31zQ.aLFQOH4TeUrVJw20lk8.4abp.i', 'Admin QA', 'QA', 'qa@mcp.co.id', 1, NOW());
 
 INSERT INTO menus (id, menu_key, nama, route, icon, urut, is_active, created_at) VALUES
  (1, 'dashboard', 'Dashboard',   'dashboard.php', 'bi-house-door', 1, 1, NOW()),
  (2, 'marketing', 'Input DO',    'marketing.php', 'bi-file-earmark-plus', 2, 1, NOW()),
- (3, 'ppic',      'Produksi',    'ppic.php',      'bi-gear', 3, 1, NOW()),
- (4, 'qc',        'Quality Control', 'qc.php',    'bi-check-circle', 4, 1, NOW()),
+ (3, 'ppic',      'QA',    'ppic.php',      'bi-gear', 3, 1, NOW()),
+ (4, 'SPV',        'SPV', 'qc.php',    'bi-check-circle', 4, 1, NOW()),
  (5, 'gudang',    'Ambil Gudang', 'gudang.php',    'bi-box-seam', 5, 1, NOW()),
  (6, 'manager',   'Verifikasi Ambil Barang', 'manager.php',   'bi-clipboard-check', 6, 1, NOW()),
  (7, 'admin',     'Administrasi','admin.php',     'bi-shield-lock', 7, 1, NOW()),
  (8, 'barang_kembalian', 'Barang Kembalian', 'barang_kembalian.php', 'bi-truck', 8, 1, NOW()),
  (9, 'komplain', 'Komplain Mutu', 'komplain.php', 'bi-exclamation-diamond', 9, 1, NOW()),
- (10, 'produksi_retur', 'Retur Produksi', 'produksi_retur.php', 'bi-tools', 10, 1, NOW()),
+ (10, 'produksi_retur', 'Retur QA', 'produksi_retur.php', 'bi-tools', 10, 1, NOW()),
  (11, 'gudang_retur', 'Retur Gudang', 'gudang_retur.php', 'bi-box-seam', 11, 1, NOW()),
  (12, 'laporan_retur', 'Laporan Retur', 'laporan_retur.php', 'bi-bar-chart', 12, 1, NOW()),
  (13, 'laporan_satpam', 'Laporan Satpam', 'laporan_satpam.php', 'bi-printer', 13, 1, NOW()),
  (14, 'laporan_marketing', 'Cetak Laporan', 'laporan_marketing.php', 'bi-printer', 14, 1, NOW()),
  (15, 'laporan_gudang', 'Cetak Lap. Retur', 'laporan_gudang.php', 'bi-printer', 15, 1, NOW()),
- (16, 'laporan_produksi', 'Cetak Lap. Produksi', 'laporan_produksi.php', 'bi-printer', 17, 1, NOW()),
+ (16, 'laporan_produksi', 'Cetak Lap. QA', 'laporan_produksi.php', 'bi-printer', 17, 1, NOW()),
  (17, 'akses', 'Akses', 'akses.php', 'bi-unlock-keyhole', 13, 1, NOW());
 
 INSERT INTO role_menus (role, menu_id, is_active, created_at)
@@ -555,8 +555,8 @@ INSERT INTO role_menus (role, menu_id, is_active, created_at) VALUES
  ('marketing', 14, 1, NOW()),
  ('ppic', 1, 1, NOW()),
  ('ppic', 3, 1, NOW()),
- ('qc', 1, 1, NOW()),
- ('qc', 4, 1, NOW()),
+ ('SPV', 1, 1, NOW()),
+ ('SPV', 4, 1, NOW()),
  ('gudang', 1, 1, NOW()),
  ('gudang', 5, 1, NOW()),
  ('gudang', 11, 1, NOW()),
@@ -568,7 +568,7 @@ INSERT INTO role_menus (role, menu_id, is_active, created_at) VALUES
  ('satpam', 1, 1, NOW()),
  ('satpam', 8, 1, NOW()),
  ('satpam', 13, 1, NOW()),
- ('produksi', 1, 1, NOW()),
- ('produksi', 10, 1, NOW()),
- ('produksi', 16, 1, NOW());
+ ('QA', 1, 1, NOW()),
+ ('QA', 10, 1, NOW()),
+ ('QA', 16, 1, NOW());
 COMMIT;

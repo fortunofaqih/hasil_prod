@@ -54,9 +54,9 @@ $remarkOpen = function (string $tab, array $r): string
         'retur' => empty($r['asal_usul'])
             ? 'Belum dicek gudang'
             : (strtolower((string) $r['asal_usul']) === 'keluhan mutu'
-                ? 'Menunggu close produksi (keluhan mutu)'
+                ? 'Menunggu close QA (keluhan mutu)'
                 : 'Menunggu close gudang'),
-        'produksi' => 'Belum ditutup oleh produksi',
+        'QA' => 'Belum ditutup oleh QA',
         'gudang' => 'Menunggu close gudang',
         default => 'Menunggu tindak lanjut',
     };
@@ -158,7 +158,7 @@ require __DIR__ . '/header.php';
             <td><?= e(format_tanggal($r['tgl_tindakan'])) ?></td><td><?= e($r['no_komplain']) ?></td><td><?= e($r['no_sj']) ?></td>
             <td><?= e($r['customer']) ?></td>
             <td class="small"><?= str_replace('; ', '<br>', e(!empty($r['retur_id']) ? ringkasan_item_lengkap((int) $r['retur_id']) : ringkasan_item_komplain((int) $r['komplain_id']))) ?></td>
-            <td><?= e(lr_jenis_penyelesaian($r)) ?></td><td><?= status_tiket($r['status']) ?></td><?php if ($statusSekarang === 'open'): ?><td class="small"><?= e($remarkOpen('produksi', $r)) ?></td><?php endif; ?>
+            <td><?= e(lr_jenis_penyelesaian($r)) ?></td><td><?= status_tiket($r['status']) ?></td><?php if ($statusSekarang === 'open'): ?><td class="small"><?= e($remarkOpen('QA', $r)) ?></td><?php endif; ?>
           </tr><?php endforeach; ?></tbody></table></div><?php endif; ?>
       </div></div>
     </div>
