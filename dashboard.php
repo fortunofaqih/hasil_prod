@@ -315,5 +315,5 @@ require __DIR__ . '/header.php';
   </script>
 </section>
 <?php endif; ?>
-<?php if ($role === 'manager'): ?><section class="mt-4"><div class="card card-mcp"><div class="card-header">Pengendalian Produk Tidak Sesuai (NG)</div><div class="card-body row g-2"><?php foreach (['Laporan','Hasil Revisi Sortir','Riwayat Proses','Detail NG'] as $i=>$label): ?><div class="col-12 col-md-6"><a class="btn btn-outline-primary w-100" href="<?= BASE_URL ?>ng_laporan.php?report=<?= $i+1 ?>"><?= e($label) ?></a></div><?php endforeach; ?></div></div></section><?php endif; ?>
+<?php if ($role === 'manager'): ?><section class="mt-4"><div class="card card-mcp"><div class="card-header">Pengendalian Produk Tidak Sesuai (NG)</div><div class="card-body row g-2"><div class="col-12"><a class="btn btn-primary w-100" href="<?= e(BASE_URL . 'ng_dashboard_manager.php') ?>"><i class="bi bi-bar-chart" aria-hidden="true"></i> Dashboard Analisis NG</a></div><?php foreach (['Laporan','Hasil Revisi Sortir','Riwayat Proses','Detail NG'] as $i=>$label): ?><div class="col-12 col-md-6"><a class="btn btn-outline-primary w-100" href="<?= BASE_URL ?>ng_laporan.php?report=<?= $i+1 ?>"><?= e($label) ?></a></div><?php endforeach; ?></div></div></section><?php endif; ?>
 <?php require __DIR__ . '/footer.php'; ?>

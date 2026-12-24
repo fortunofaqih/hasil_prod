@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/koneksi.php';
+require_once __DIR__ . '/ng_session_guard.php';
 
 function e(?string $value): string
 {
@@ -45,7 +46,7 @@ function csrf_check(): bool
 
 function current_user(): ?array
 {
-    return $_SESSION['user'] ?? null;
+    return ng_session_current_user();
 }
 
 function require_login(array $roles = []): array
@@ -559,3 +560,6 @@ function status_tabs_ui(int $open, int $close, string $current): string
         . 'Close <span class="badge bg-success">' . $close . '</span></a></li>'
         . '</ul>';
 }
+
+// Recheck existing authenticated sessions before any page logic is executed.
+ng_session_enforce_request();

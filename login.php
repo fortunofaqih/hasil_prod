@@ -13,24 +13,50 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         $username = post('username');
         $password = post('password', '');
-        $stmt = db()->prepare('SELECT * FROM users WHERE username = ? LIMIT 1');
-        $stmt->execute([$username]);
-        $account = $stmt->fetch();
+        $pdo = db();
+        try {
+            // Serialize simultaneous valid logins for this account, not all accounts.
+            $pdo->beginTransaction();
+            $stmt = $pdo->prepare('SELECT * FROM users WHERE username = ? LIMIT 1 FOR UPDATE');
+            $stmt->execute([$username]);
+            $account = $stmt->fetch();
+            $stmt->closeCursor();
 
-        if (!$account || !password_verify($password, $account['password'])) {
-            $error = 'Username atau kata sandi salah.';
-        } elseif (!(bool) $account['is_active']) {
-            $error = 'Akun ini dinonaktifkan. Hubungi administrator.';
-        } else {
-            session_regenerate_id(true);
-            $_SESSION['user'] = [
-                'id'    => (int) $account['id'],
-                'nama'  => $account['nama'],
-                'role'  => $account['role'],
-                'username' => $account['username'],
-            ];
-            set_flash('Selamat datang, ' . $account['nama'] . '.');
-            redirect('dashboard.php');
+            if (!$account || !password_verify($password, $account['password'])) {
+                $pdo->rollBack();
+                $error = 'Username atau kata sandi salah.';
+            } elseif (!(bool) $account['is_active']) {
+                $pdo->rollBack();
+                $error = 'Akun ini dinonaktifkan. Hubungi administrator.';
+            } else {
+                // Retain only a guest session at the old ID. Authentication is set
+                // exclusively on the regenerated ID after the DB commit.
+                unset($_SESSION['user'], $_SESSION['ng_session_token'], $_SESSION['csrf_token']);
+                if (!session_regenerate_id(false)) {
+                    throw new RuntimeException('Session ID regeneration failed.');
+                }
+                $newCsrf = bin2hex(random_bytes(32));
+                $token = ng_session_issue($pdo, (int) $account['id']);
+                $pdo->commit();
+
+                $_SESSION['csrf_token'] = $newCsrf;
+                $_SESSION['ng_session_token'] = $token;
+                $_SESSION['user'] = [
+                    'id'    => (int) $account['id'],
+                    'nama'  => $account['nama'],
+                    'role'  => $account['role'],
+                    'username' => $account['username'],
+                ];
+                set_flash('Selamat datang, ' . $account['nama'] . '.');
+                redirect('dashboard.php');
+            }
+        } catch (Throwable $ex) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            unset($_SESSION['user'], $_SESSION['ng_session_token']);
+            error_log('Single active session login failed (' . get_class($ex) . ')');
+            $error = 'Login sementara tidak dapat diproses. Silakan coba lagi atau hubungi administrator.';
         }
     }
 }

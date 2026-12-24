@@ -151,6 +151,7 @@ require __DIR__ . '/header.php';
     <div class="card-header">Non Good (NG) — Laporan Manager</div>
     <div class="card-body">
       <p class="small text-mute mb-3">Laporan pengendalian produk tidak sesuai, terpisah dari verifikasi DO/SPK. Akses hanya baca.</p>
+      <a class="btn btn-primary w-100 mb-3" href="<?= e(BASE_URL . 'ng_dashboard_manager.php') ?>"><i class="bi bi-bar-chart" aria-hidden="true"></i> Dashboard Analisis NG</a>
       <div class="row g-2">
         <?php foreach ([1=>'Laporan NG',2=>'Hasil Revisi Sortir',3=>'Riwayat Proses',4=>'Detail NG'] as $ngReport => $ngLabel): ?>
           <div class="col-12 col-sm-6 col-xl-3">

@@ -70,7 +70,10 @@ $flash = get_flash();
              title="Ganti password" aria-label="Ganti password">
             <i class="bi bi-key" aria-hidden="true"></i><span class="d-none d-lg-inline"> Ganti Password</span>
           </a>
-          <a class="btn btn-sm btn-outline-light" href="<?= BASE_URL ?>logout.php">Keluar</a>
+          <form method="post" action="<?= e(BASE_URL . 'logout.php') ?>" class="m-0">
+            <input type="hidden" name="csrf_token" value="<?= e(csrf_token()) ?>">
+            <button type="submit" class="btn btn-sm btn-outline-light">Keluar</button>
+          </form>
         </div>
         <?php else: ?>
         <ul class="navbar-nav ms-auto">
